@@ -347,7 +347,7 @@ struct UiConfig {
     int   chLines[2] = { 10, 10 };         // (legacy) text lines : only seeds chH the first time
     int   chH[2]     = { 0, 0 };           // HEIGHT in px at 1000-px-high screen, size 100 % (0 = not set yet : derived
                                            // once from chLines). The font no longer sizes the box : it decides how many lines fit.
-    int   chStamp[2] = { 1, 1 };           // [hh:mm] in front of each message (both boxes)
+    int   chStamp[2] = { 1, 1 };           // the time in front of each message (both boxes) : 0 off, 1 hh:mm, 2 hh:mm:ss
     int   chTab[2]   = { 0, 0 };           // the selected tab (kept across sessions)
     int   chBehave[2] = { 0, 0 };          // bits : 1 = fades when idle, 2 = collapses when idle (3 = both, each on its own delay)
     int   chIdle[2]   = { 8, 8 };          // seconds without a new line before it COLLAPSES
@@ -368,6 +368,14 @@ struct UiConfig {
     BoxStyle  chBox[2];                    // chrome per box (frame / transparency / theme)
     BoxStyle  muBox;                       // Game UI : ONE theme for every native menu AioHUD redraws (action menu first)
     int       muLabel = 0;                 // their rows : 0 = text only, 1 = icon + text
+    int       cardIcon = 1;                // the item cards : the item's icon left of its name, as the game's card (1) or none (0)
+    // THE ITEM CARDS, four independent choices (a tester 2026-11-29 : "disposition / one pager - 2 pages - vanille / columns 1-2
+    // / stat difference") + the icon and the header
+    int       cardOrder  = 0;              // the stats : 0 = AioHUD's (by family, base stats first), 1 = the game's text, in its order
+    int       cardPages  = 0;              // 0 = one page, 1 = two (the stats, then the augments / effects), 2 = the game's own pages
+    int       cardCols   = 2;              // 1 or 2 columns (2 only where no name would be cut)
+    int       cardHeader = 0;              // 0 = the balanced header (icon well, outlined Rare / Ex), 1 = the classic one
+    int       cardDelta = 1;               // the item cards : beside each stat, what the candidate gains / loses against the worn piece
     int       eqStyle = 1;                 // the Equipment screen : 1 = the SHEET (one panel, the body), 0 = Classic (the client's layout)
     int       muFont  = 0;                 // their FONT (2026-11-28 : "pas d'option pour la police des menus") : ui_font_face index, 0 = the interface's
     int       muLang  = 0;                 // their language : 0 = the game's (the client's), 1 = English, 2 = French

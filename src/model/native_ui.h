@@ -950,7 +950,7 @@ bool native_synth_grid_pick(int entry);
 // update, the item's augment text (handler +0x1B8), its "<...>" line (+0x2C : charges, or rank / path / RP / trial) and
 // "<Item Level:n>" (+0x278), for the item at +0x24. Read once a frame ; AioHUD's card shows them all on one page
 // (no Y / numpad - needed). Decoded to ASCII (elements spelled out, '\n' kept).
-struct ItemExtra { unsigned id; char aug[256]; char line[128]; char ilvl[64]; };
+struct ItemExtra { unsigned id; char aug[256]; char line[128]; char ilvl[64]; int page; };   // page : the client card's page (0..), numpad - / Y
 const ItemExtra* native_item_extra(unsigned id);   // 0 when neither card shows that item
 unsigned native_item_extra_live();
 const char* native_item_signature(unsigned id);   // a WORN piece's maker (a crafted, signed item) ; 0 none / not read   // the item the client's own card (iteminfo) shows now, 0 none
@@ -1036,6 +1036,10 @@ bool native_sub_pick(int entry);    // hover + event 5 (validate)
 // once per frame, MAIN thread (render6) : resolves, applies config changes, keeps records true. `inWorld` = a character
 // is logged in : at the title / char-select screens every native window stays (or goes back) where the client puts it.
 void native_ui_tick(bool inWorld);
+// the client's UI screen in its own units (manager+0x80), read each tick ; false until a valid one was read.
+// screenH / h = Windower's uiscale. The redrawn menus were tuned at UI_SCALE_REF.
+bool native_ui_size(int& w, int& h);
+static const float UI_SCALE_REF = 1.1f;
 bool native_ui_slot_in_manager(unsigned slot);   // fm's structural proof : a real live-menu slot sits inside the menu manager
 void native_ui_shutdown();   // //unload : every record and every open window back where the client put it ; hooks removed
 // one line per fact for //aio doctor (state, what is applied, why it is inactive)

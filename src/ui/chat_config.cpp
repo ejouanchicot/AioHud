@@ -275,6 +275,7 @@ static int chb() { return g_chatCfgBox == 1 ? 1 : 0; }
 #define FB_(name) [](UiConfig& c) -> void* { return &c.name[chb()]; }
 static const char* const CH_FIT_EN[2] = { "Fixed", "Follows the content" },        * const CH_FIT_FR[2] = { "Fixe", "Suit le contenu" };
 static const char* const CH_TAB_EN[4] = { "Auto", "Icon + name", "Icon", "Name" }, * const CH_TAB_FR[4] = { "Auto", "Ic\xC3\xB4ne + nom", "Ic\xC3\xB4ne", "Nom" };
+static const char* const CH_TS_EN[3] = { "Off", "hh:mm", "hh:mm:ss" }, * const CH_TS_FR[3] = { "Non", "hh:mm", "hh:mm:ss" };
 static const char* const CH_DEN_EN[3] = { "Compact", "Normal", "Airy" },           * const CH_DEN_FR[3] = { "Compacte", "Normale", "A\xC3\xA9r\xC3\xA9""e" };
 static const char* const CH_IN_EN[3] = { "Game's place", "Under the box", "In the box" }, * const CH_IN_FR[3] = { "Place du jeu", "Sous la box", "Dans la box" };
 static const char* cw_chatonly(const UiConfig&) { return chb() == 0 ? nullptr : tr("inactive : the Chat box's only", "inactif : celui de la box Discussion"); }
@@ -287,7 +288,7 @@ static const OptDef CH_CONTENT[] = {
     { "Tabs", "Onglets", OK_SELECT, OL_SIMPLE, FB_(chTabStyle), 0, 0, CH_TAB_EN, CH_TAB_FR, 4, nullptr, 0 },
     { "Header size", "Taille de l'en-t\xC3\xAAte", OK_PCT, OL_SIMPLE, FB_(chHeadScale), 0.6f, 1.6f, nullptr, nullptr, 0, nullptr, 0 },
     { "Density", "Densit\xC3\xA9", OK_SELECT, OL_SIMPLE, FB_(chDensity), 0, 0, CH_DEN_EN, CH_DEN_FR, 3, nullptr, 0 },
-    { "Time stamps", "Horodatage", OK_TOGGLE, OL_SIMPLE, FB_(chStamp), 0, 0, nullptr, nullptr, 0, nullptr, 0 },
+    { "Time stamps", "Horodatage", OK_SELECT, OL_SIMPLE, FB_(chStamp), 0, 0, CH_TS_EN, CH_TS_FR, 3, nullptr, 0 },   // + the seconds (a tester 2026-11-29)
     { "Input line", "Barre de saisie", OK_SELECT, OL_SIMPLE, F_(chDock), 0, 0, CH_IN_EN, CH_IN_FR, 3, cw_chatonly, 0 },
 };
 #undef FB_

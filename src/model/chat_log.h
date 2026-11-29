@@ -42,6 +42,7 @@ struct ChatLine {
     unsigned char  chan;             // ChatChan
     unsigned char  cont;             // 1 = continues the previous line's message (after a 0x07 break)
     unsigned short hhmm;             // local time hour*100 + minute when it arrived
+    unsigned char  ss;               // its seconds (0..59) ; 0xFF unknown (the client's backlog : hh:mm only)
     unsigned       arrivedTick;      // GetTickCount when it arrived (the box's collapse ages each line from it)
     // the SPEAKER, read from the client's own line format (first line of a message only ; see chat_parse_speaker) :
     char           chSpeaker[20];    // "" = no speaker (system, battle, emote, a continuation)

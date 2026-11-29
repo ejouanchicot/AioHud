@@ -213,7 +213,7 @@ static const char* const N_LB_EN[2]  = { "Text only", "Icon + text" },          
 static const char* nw_plates(const UiConfig& c) { return c.plShow ? nullptr : tr("inactive : names in FFXI style", "inactif : noms en style FFXI"); }
 
 static const OptDef NUI_DISPLAY[] = {
-    { "Menu size", "Taille des menus", OK_PCT, OL_ADV, F_(muScale), 0.60f, 1.60f, nullptr, nullptr, 0, nullptr, 0 },
+    { "Menu size", "Taille des menus", OK_PCT, OL_SIMPLE, F_(muScale), 0.60f, 1.60f, nullptr, nullptr, 0, nullptr, 0 },
     { "Main menu position", "Position du menu principal", OK_SELECT, OL_ADV, F_(muMainPos), 0, 0, N_PL_EN, N_PL_FR, 2, nullptr, 0 },
     { "Taller submenu grows", "Sous-menu plus grand : grandit", OK_SELECT, OL_ADV, F_(muGrow), 0, 0, N_GR_EN, N_GR_FR, 2, nullptr, 0 },
     { "Menu rows", "Lignes des menus", OK_SELECT, OL_ADV, F_(muLabel), 0, 0, N_LB_EN, N_LB_FR, 2, nullptr, 0 },
@@ -287,6 +287,29 @@ void ConfigPage::draw_nui_v2(u32 dev, Font* fo, const MouseState* mo, bool click
             const int v = c.eqStyle ? 1 : 0;
             if (cfg_select_row(K, ctrl_uid_i(base, 41), x, ry, w, tr("Equipment screen", "\xC3\x89""cran \xC3\x89quipement"), ES[v], nullptr, nullptr, 0)) { c.eqStyle = v ? 0 : 1; save_ui_config(); }
             cfg_note(K, x, ry, tr("Sheet : your stats, gil and gear on one panel, the gear on the body. Classic : the game's layout.", "Fiche : stats, gils et \xC3\xA9quipement sur un seul panneau, l'\xC3\xA9quipement sur le corps. Classique : la disposition du jeu."));
+        }
+        if (c.nuHide & (NU_MAIN | NU_NPC | NU_ACT)) {   // the item cards (2026-11-29) : AioHUD's sections, or the game's order in AioHUD's look
+            const char* CO[2] = { tr("AioHUD (by family)", "AioHUD (par famille)"), tr("Like the game", "Comme le jeu") };
+            if (cfg_select_row(K, ctrl_uid_i(base, 43), x, ry, w, tr("Item cards : layout", "Fiches d'objet : disposition"), CO[c.cardOrder ? 1 : 0], nullptr, nullptr, 0)) { c.cardOrder = c.cardOrder ? 0 : 1; save_ui_config(); }
+            if (c.cfgAdv) {   // Advanced : each choice on its own (a tester 2026-11-29)
+                const char* CP[3] = { tr("One", "Une"), tr("Two (stats, then augments)", "Deux (stats, puis augments)"), tr("Like the game", "Comme le jeu") };
+                const int vp = c.cardPages >= 0 && c.cardPages <= 2 ? c.cardPages : 0;
+                if (cfg_select_row(K, ctrl_uid_i(base, 46), x, ry, w, tr("Item cards : pages", "Fiches d'objet : pages"), CP[vp], nullptr, nullptr, 0)) { c.cardPages = (vp + 1) % 3; save_ui_config(); }
+                const char* CK[2] = { "1", "2" };
+                if (cfg_select_row(K, ctrl_uid_i(base, 47), x, ry, w, tr("Item cards : columns", "Fiches d'objet : colonnes"), CK[c.cardCols == 1 ? 0 : 1], nullptr, nullptr, 0)) { c.cardCols = c.cardCols == 1 ? 2 : 1; save_ui_config(); }
+                const char* CH[2] = { tr("New", "Nouvelle"), tr("Classic", "Classique") };
+                if (cfg_select_row(K, ctrl_uid_i(base, 48), x, ry, w, tr("Item cards : header", "Fiches d'objet : en-t\xC3\xAA""te"), CH[c.cardHeader ? 1 : 0], nullptr, nullptr, 0)) { c.cardHeader = c.cardHeader ? 0 : 1; save_ui_config(); }
+                const char* CI[2] = { tr("Hidden", "Masqu\xC3\xA9""e"), tr("Shown", "Affich\xC3\xA9""e") };
+                const int vi = c.cardIcon ? 1 : 0;
+                if (cfg_select_row(K, ctrl_uid_i(base, 44), x, ry, w, tr("Item cards : icon", "Fiches d'objet : ic\xC3\xB4ne"), CI[vi], nullptr, nullptr, 0)) { c.cardIcon = vi ? 0 : 1; save_ui_config(); }
+                if (c.cardOrder == 0) {
+                    const int vd = c.cardDelta ? 1 : 0;
+                    if (cfg_select_row(K, ctrl_uid_i(base, 45), x, ry, w, tr("Item cards : against the worn piece", "Fiches d'objet : \xC3\xA9""cart avec la pi\xC3\xA8""ce port\xC3\xA9""e"), CI[vd], nullptr, nullptr, 0)) { c.cardDelta = vd ? 0 : 1; save_ui_config(); }
+                }
+                if (c.cardOrder == 0 && c.cardPages == 2) cfg_note(K, x, ry, tr("By family, the game's pages do not apply : two pages.", "Par famille, les pages du jeu ne s'appliquent pas : deux pages."));
+            }
+            cfg_note(K, x, ry, tr("AioHUD : the stats by family, base stats first, what you gain or lose against the worn piece. Like the game : the game's text, in its order.",
+                                  "AioHUD : les stats par famille, les stats de base en t\xC3\xAA""te, ce que tu gagnes ou perds face \xC3\xA0 la pi\xC3\xA8""ce port\xC3\xA9""e. Comme le jeu : le texte du jeu, dans son ordre."));
         }
         bitRow(8, tr("Action menu", "Menu d'action"), NU_ACT, STY);
         cfg_note(K, x, ry, tr("Enter on a target : attack, magic, abilities, items, trade, check.", "Entr\xC3\xA9""e sur une cible : attaque, magie, aptitudes, objets, \xC3\xA9""change, examiner."));

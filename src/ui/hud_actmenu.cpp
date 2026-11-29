@@ -974,9 +974,28 @@ static void panel_title(Font* fo, u32 dev, float x, float y, const char* t, floa
 // the redrawn menus' HAND : gone (2026-11-27, the uniform pass -- "le curseur, c'est la ligne allumee") ; the calls stay as
 // the record of where the client's own cursor sits
 static inline void menu_hand(u32, u32, float, float, float, int) {}
+// A number RIGHT-aligned at xR with TABULAR digits : each digit in a cell as wide as the widest one, centred in it.
+// The fonts' digits are proportional ("1" narrow) : a right-aligned column of them started at ragged x (the user,
+// 2026-11-29 : "STR 161 commence plus tard que le 1 de DEX 143"). Signs and other characters keep their own width.
+void draw_num_r(u32 dev, Font* fo, float xR, float cy, const char* s, float z, u32 col, u32 sh, float ow) {
+    float dw = 0.0f; char d[2] = { 0, 0 };
+    for (char c = '0'; c <= '9'; ++c) { d[0] = c; const float w = fo->measure(d, z); if (w > dw) dw = w; }
+    float tw = 0.0f; for (const char* p = s; *p; ++p) { d[0] = *p; tw += (*p >= '0' && *p <= '9') ? dw : fo->measure(d, z); }
+    float x = xR - tw;
+    for (const char* p = s; *p; ++p) {
+        d[0] = *p; const float w = fo->measure(d, z);
+        if (*p >= '0' && *p <= '9') { fo->draw_lc(dev, snap(x + (dw - w) * 0.5f), cy, d, z, col, sh, ow); x += dw; }
+        else { fo->draw_lc(dev, snap(x), cy, d, z, col, sh, ow); x += w; }
+    }
+}
 Metrics metrics(const Frame& f) {
     float sc = ui_config().muScale; if (!(sc >= 0.6f && sc <= 1.6f)) sc = 1.0f;   // Game UI -> Menus : their size
-    return metrics_at(f.screenH / 1000.0f * sc);
+    // THE GAME'S UI SCALE (Windower's uiscale = screen px per client UI unit). The redrawn boxes sit at the client's
+    // places, which spread with it ; the text did not, so at 1.0 the boxes crowded each other (a tester's 2560x1440 at
+    // 1.0 vs the dev's 1.1). The text now scales with it too, relative to 1.1 -- the scale every menu was tuned at --
+    // so the text keeps the same room at any uiscale. Unknown (title screen) : 1.1, the tuned look.
+    float ui = UI_SCALE_REF; { int uw = 0, uh = 0; if (native_ui_size(uw, uh) && uh > 0) { const float g = f.screenH / (float)uh; if (g >= 0.5f && g <= 3.0f) ui = g; } }
+    return metrics_at(f.screenH / 1000.0f * sc * (ui / UI_SCALE_REF));
 }
 Metrics metrics_at(float S_) {
     Metrics k; k.S = S_; const float S = k.S;
@@ -996,7 +1015,7 @@ Metrics no_icons(Metrics k) { k.icons = false; k.icW = 0.0f; return k; }
 // neighbour's when within 6 px ; a box only near a corner is pushed out. Then on screen, snapped, recorded. The JOIN mask
 // (the sides glued, their ends aligned / protruding -- g_frameJoin's bits) is the one computed at the END of the previous
 // frame for that site (`key`, the call site's __LINE__) : the neighbour drawn first is already drawn when this one moves.
-// No kit (or Menus' frame off) : nothing moves, nothing is recorded -- the layout stays the client's, pixel for pixel.
+// No frame (bi = 0) : the same placer, boxes glued edge to edge (a text-sized box must never cover its neighbour).
 struct MenuRect { int key; float x, y, w, h, th; };   // th : the height it is ANIMATING to (the iron frame bakes that one)
 struct MenuJoin { int key, mask; };
 MenuRect g_mr[48]; int g_mrN = 0;
@@ -1044,7 +1063,7 @@ void menu_frame_end() {
     {   // MENUJOIN log : the placed rects + their masks, once per change (a theme kit only) -- the merge's ground truth
         static unsigned lastSig = 0; unsigned sig = (unsigned)g_mrN * 2654435761u;
         for (int i = 0; i < g_mrN; ++i) sig = sig * 31u + (unsigned)g_mr[i].key * 7u + (unsigned)g_mr[i].x * 13u + (unsigned)g_mr[i].y * 17u + (unsigned)g_mr[i].w * 19u + (unsigned)g_mr[i].h * 23u + (unsigned)g_mj[i].mask;
-        if (sig != lastSig && g_mrN > 0) { lastSig = sig;
+        if (sig != lastSig && g_mrN > 0 && bi > 0.0f) { lastSig = sig;   // the joins only exist with a frame
             windower::debug::log("MENUJOIN %d box(es), border %d :", g_mrN, (int)bi);
             for (int i = 0; i < g_mrN; ++i) windower::debug::log("MENUJOIN   line %d : x %d y %d w %d h %d (right %d bottom %d) mask %X", g_mr[i].key, (int)g_mr[i].x, (int)g_mr[i].y, (int)g_mr[i].w, (int)g_mr[i].h, (int)(g_mr[i].x + g_mr[i].w), (int)(g_mr[i].y + g_mr[i].h), g_mj[i].mask);
         }
@@ -1063,18 +1082,23 @@ static bool mouse_moved(const MouseState* ms, float* last) {
 // growW (optional) : a box STACKED on a wider neighbour takes its width + left edge -> both vertical edges run straight
 // through the join (the user : "les barres verticales mal alignees") ; its content must lay out from *growW afterwards
 float topbar_height(const Metrics& k);   // below (the top bar)
-int menu_place(const Frame& f, int key, float& x, float& y, float w, float h, float* growW = nullptr, float targetH = 0.0f) {
+// fixed : an ANCHOR (the Status column) -- it keeps the client's place and its neighbours move off it, never the
+// reverse (2026-11-29, menuscale 1.2 : Profile, drawn first, took its place and Status was shoved under it)
+int menu_place(const Frame& f, int key, float& x, float& y, float w, float h, float* growW = nullptr, float targetH = 0.0f, bool fixed = false) {
     // NEVER UNDER AioHUD's TOP BAR (2026-11-28 : "Status est trop haut, elle touche la barre d'infos") : the client's rects
     // sit under ITS bar, thinner than ours -- every redrawn menu starts below ours, a hair of gap
     if ((ui_config().nuHide & NU_HELP) && h > 0.0f) { const Metrics km = metrics(f); const float tb = snap(topbar_height(km) + 3.0f * km.S); if (y < tb) y = tb; }
     const float bi = box_inset(ui_config().muBox);
-    if (bi <= 0.0f || w <= 0.0f || h <= 0.0f) return 0;
-    const float W = f.screenW, H = f.screenH, near_ = 2.0f * bi + 4.0f, al = 6.0f;
+    // EVERY look, framed or not (a tester 2026-11-28, frameless menus at Windower UI scale 1.0 : Profile over Status,
+    // Equipment over Status, Trust Ascension's list over its parent). The boxes are sized by their TEXT, not by the
+    // client's rects, so a neighbour can be covered whatever the look : bi = 0 just glues them edge to edge.
+    if (w <= 0.0f || h <= 0.0f) return 0;
+    const float W = f.screenW, H = f.screenH, near_ = 2.0f * bi + 4.0f, al = 12.0f;   // al : side-by-side tops / bottoms snapped flush within this (6 left Profile 6-7 px under Status, 2026-11-29)
     auto fits = [&](float nx, float ny) { return nx >= 4.0f && nx + w <= W - 4.0f && ny >= 4.0f && ny + h <= H - 4.0f; };
     // the neighbours : this frame's placed so far, AND last frame's not placed yet -- a box drawn BEFORE an older
     // neighbour glues to it instead of shoving it (2026-11-20 : Profile, drawn before Status, pushed Status left)
     auto placedNow = [&](int k_) { for (int j = 0; j < g_mrN; ++j) if (g_mr[j].key == k_) return true; return false; };
-    for (int pass = 0; pass < 4; ++pass) {
+    for (int pass = 0; pass < 4 && !fixed; ++pass) {
         bool moved = false;
         for (int i = 0; i < g_mrN + g_mrPN; ++i) {
             const MenuRect& r = i < g_mrN ? g_mr[i] : g_mrP[i - g_mrN];
@@ -1910,12 +1934,33 @@ static bool card_stat_line(const char* ln, CardStat* out, int cap, int& n) {
     }
     return n > n0;
 }
+// THE DESCRIPTION'S LINES, MENDED (2026-11-29) : the game's text carries hard breaks sized for ITS card, inside one stat --
+// "Potency of "Cure" effect" / "received +10%" read as a stat named "received". A line that is not stats, followed by one
+// opening on a lower-case letter, is the same sentence : joined. Returns the count ; out[i] NUL-terminated
+static int desc_mended(const char* desc, char out[][200], int cap) {
+    int n = 0;
+    for (const char* q = desc; *q && n < cap; ) {
+        const char* e = q; while (*e && *e != '\n') ++e;
+        if (e > q) {
+            char ln[200]; int L = (int)(e - q) < 199 ? (int)(e - q) : 199; memcpy(ln, q, L); ln[L] = 0;
+            CardStat tmp[16]; int nt = 0;
+            const bool cont = n > 0 && ln[0] >= 'a' && ln[0] <= 'z';
+            bool prevStats = false;
+            if (cont) { int np = 0; prevStats = card_stat_line(out[n - 1], tmp, 16, np); }
+            if (cont && !prevStats) { const size_t l0 = strlen(out[n - 1]); _snprintf(out[n - 1] + l0, 200 - l0, " %s", ln); out[n - 1][199] = 0; }
+            else { lstrcpynA(out[n], ln, 200); ++n; }
+            (void)nt;
+        }
+        q = *e ? e + 1 : e;
+    }
+    return n;
+}
 // the loaded card's description (g_card) : its STAT lines -> st (the pet's named "Pet: ..."), the rest -> eff (whole sentences)
 static void card_parse_desc(CardStat* st, int& ns, char eff[][200], int& ne) {
     ns = 0; ne = 0; bool petMode = false;
-    {   const char* p = g_card.desc;
-        while (*p) {
-            char ln[200]; int o = 0; while (*p && *p != '\n' && o < 199) ln[o++] = *p++; ln[o] = 0; if (*p == '\n') ++p;
+    {   static char md[40][200]; const int nm = desc_mended(g_card.desc, md, 40);
+        for (int li = 0; li < nm; ++li) {
+            char ln[200]; lstrcpynA(ln, md[li], sizeof(ln));
             if (!ln[0]) continue;
             // THE PET'S STATS (2026-11-27 : Nyame's "Pet: Accuracy+50 Ranged Acc.+50 ..." read as yours) : a line opening on
             // "Pet:" / "Avatar:" / "Wyvern:" / "Automaton:" / "Luopan:" gives the pet its stats -- and the stat lines that follow
@@ -1937,6 +1982,29 @@ static void card_parse_desc(CardStat* st, int& ns, char eff[][200], int& ne) {
             else if (ne < 12) lstrcpynA(eff[ne++], ln, sizeof(eff[0]));
         } }
 }
+// AioHUD's card in TWO PAGES at most (2026-11-29, the user : the game's three pages for a Nyame mail are too many turns, its
+// one long card too massive) : page 1 the stats, page 2 the augments and the effects. The client's hidden card turns on
+// numpad - / Y ; every turn of it turns ours one step ; a new item starts on page 1
+static bool g_cardPaged = false; static int g_cardPage = 0;
+static bool g_sheetIcon = false;
+static float g_cardNatW = 0.0f;   // the width the last card's content needed (its natural width), set by card_draw_sheet
+static float g_cardDecW = 0.0f;   // > 0 : the widest the card may be drawn -- two-column decisions use it (stable as it narrows)
+// THE CARD, v2 (a TEST, 2026-11-29 -- TUNE card_v2 = 0 gives the card as it was) : the worn piece's stats, recorded when its
+// card is laid out (role 1), so the candidate's (role 2) can show what it gains / loses beside each stat
+struct CmpStat { char name[40]; float v; };
+static CmpStat g_cmp[64]; static int g_cmpN = 0; static bool g_cmpOk = false; static int g_cmpRole = 0;
+static float stat_num(const char* v) { while (*v && *v != '-' && *v != '+' && (*v < '0' || *v > '9')) ++v; return (float)atof(*v == '+' ? v + 1 : v); }
+static bool stat_lower_better(const char* n) {   // these read better LOWER : a damage taken, a delay
+    char l[48]; int i = 0; for (; n[i] && i < 47; ++i) l[i] = (char)((n[i] >= 'A' && n[i] <= 'Z') ? n[i] + 32 : n[i]); l[i] = 0;
+    return strstr(l, "damage taken") || strstr(l, "delay") || strstr(l, "spell interruption");
+}   // card_draw_sheet draws the item's icon itself (its callers without their own : the Equipment sheet)   // this card's paging, set by card_draw_sheet (AioHUD's layout)
+static int card_page_follow(int slot, unsigned id, int clientPage, int total) {
+    static unsigned lid[2] = { 0, 0 }; static int lcp[2] = { 0, 0 }, our[2] = { 0, 0 };
+    slot &= 1;
+    if (lid[slot] != id) { lid[slot] = id; lcp[slot] = clientPage; our[slot] = 0; }
+    else if (clientPage != lcp[slot]) { lcp[slot] = clientPage; our[slot] = total > 1 ? (our[slot] + 1) % total : 0; }
+    return total > 1 ? our[slot] % total : 0;
+}
 static float card_draw_sheet(const Frame& f, const Metrics& k, float bx, float bw, float top, const ItemExtra* X, float A) {
     const float S = k.S; const u32 dev = f.dev; Font* fo = f.font;
     // THE STATUS PANEL'S TYPE (2026-11-27 : "sinon ca fait tache") : the same size and colours as its rows -- names grey-blue, values light
@@ -1944,10 +2012,68 @@ static float card_draw_sheet(const Frame& f, const Metrics& k, float bx, float b
     const u32 cName = 0xFF93A6BEu;                                    // a stat's name : soft ; its value : bright
     const u32 sh = with_alpha(0xC8000000u, A), cTitle = 0xFFF4F6FAu, cLab = 0xFF93A6BEu, cVal = 0xFFE4EAF2u, cEff = 0xFFCFD8E4u, cAug = 0xFFA8E8B4u, cDim = 0xFF6E7C8Eu;
     float y = top;
+    float nat = 0.0f; auto need = [&](float w) { if (w > nat) nat = w; };   // the content's natural width
+    struct NatOut { float& n; ~NatOut() { g_cardNatW = n; } } natOut = { nat };
+    const float decW = g_cardDecW > 0.0f ? g_cardDecW : bw;              // the two-column decisions' width
     char title[96]; item_title(g_card, title, sizeof(title));
     char kind[96]; item_kind_line(g_card, kind, sizeof(kind));
     char ench[64]; item_enchant_line(g_card, ench, sizeof(ench));
     if (X && X->line[0]) lstrcpynA(ench, X->line, sizeof(ench));
+    const bool v2 = ui_config().cardHeader == 0;   // the balanced header (0) or the classic one (1)
+    if (v2) {
+        // THE HEADER, BALANCED (v2) : the icon in a framed well ; line 1 the NAME alone (never cut by the badges) ; line 2 the
+        // kind cleaned ("Body . All Races"), and right the item level + Rare / Ex as small OUTLINED tags (filled pills
+        // out-shouted the name)
+        const bool ic = g_sheetIcon && ui_config().cardIcon && g_cardIcon;
+        const float iz = snap(lh * 2.0f + 4.0f * S), gp = snap(7.0f * S);
+        if (ic) {
+            cs(dev);
+            rrect(dev, bx, top, iz, iz, 4.0f * S, with_alpha(0xC0101826u, A), with_alpha(0xC0080C14u, A));
+            rrect_stroke(dev, bx, top, iz, iz, 4.0f * S, with_alpha(0x60C8D6EAu, A), 1.0f);
+            const float in = snap(2.0f * S);
+            dTexQuadState(dev, g_cardIcon);
+            tquad(dev, bx + in, top + in, iz - 2.0f * in, iz - 2.0f * in, 0.0f, 1.0f, 0.0f, 1.0f, with_alpha(0xFFFFFFFFu, A), with_alpha(0xFFFFFFFFu, A));
+            dSetTex(dev, 0, 0); cs(dev);
+        }
+        const float tx = ic ? snap(bx + iz + gp) : bx, tw = bx + bw - tx;
+        const float y1 = ic ? snap(top + (iz - 2.0f * lh) * 0.5f) : top;
+        fo->begin(dev);
+        { char cut[96]; const float nz = snap(tz * 1.08f); need(tx - bx + fo->measure(title, nz)); fo->draw_lc(dev, tx, snap(y1 + lh * 0.5f), fit_text(fo, title, nz, tw, cut, sizeof(cut)), nz, with_alpha(cTitle, A), sh, k.ow); }
+        // line 2 : the right cluster first (its width bounds the kind)
+        const float ky = snap(y1 + lh * 1.5f), btz = snap(tz * 0.72f), bh2 = snap(btz * 1.45f);
+        float right = snap(tx + tw);
+        const char* BADGE[2] = { item_rare(g_card) ? "Rare" : 0, item_ex(g_card) ? "Ex" : 0 };
+        const u32 BCOL[2] = { 0xFF7FA8F0u, 0xFF7CD08Cu };
+        for (int b = 1; b >= 0; --b) if (BADGE[b]) {
+            const float w2 = snap(fo->measure(BADGE[b], btz) + 8.0f * S), x2 = snap(right - w2);
+            cs(dev); rrect_stroke(dev, x2, snap(ky - bh2 * 0.5f), w2, bh2, 3.0f * S, with_alpha(BCOL[b], A), 1.0f);
+            fo->begin(dev); fo->draw_lc(dev, snap(x2 + 4.0f * S), ky, BADGE[b], btz, with_alpha(BCOL[b], A), sh, k.ow);
+            right = snap(x2 - 4.0f * S);
+        }
+        {   const char* ilv = X && X->ilvl[0] ? X->ilvl : 0; char il[24] = "";
+            if (ilv) { const char* q = ilv; while (*q && (*q < '0' || *q > '9')) ++q; int v = atoi(q); if (v > 0) sprintf(il, "iLv %d", v); }
+            fo->begin(dev);
+            if (il[0]) { right = snap(right - 2.0f * S - fo->measure(il, sz)); fo->draw_lc(dev, right, ky, il, sz, with_alpha(0xFFE8D9B0u, A), sh, k.ow); right = snap(right - 8.0f * S); }
+        }
+        if (kind[0]) {   // "[Body]All Races" -> "Body · All Races"
+            char kc[96]; const char* q = kind;
+            if (q[0] == '[') { const char* e = strchr(q, ']'); if (e) { int o = 0; for (const char* r = q + 1; r < e && o < 40; ++r) kc[o++] = *r;
+                _snprintf(kc + o, sizeof(kc) - o, " \xC2\xB7 %s", e + 1); kc[sizeof(kc) - 1] = 0; q = kc; } }
+            need((tx - bx) + fo->measure(q, sz) + 10.0f * S + (tx + tw - right));   // the kind + the right cluster
+            char cut[96]; fo->draw_lc(dev, tx, ky, fit_text(fo, q, sz, right - tx, cut, sizeof(cut)), sz, with_alpha(cLab, A), sh, k.ow);
+        }
+        y = snap(top + (ic ? fmaxf(iz, 2.0f * lh) : 2.0f * lh) + 2.0f * S);
+    } else {
+    // THE ITEM'S ICON (2026-11-29, the user : the game's card has it, a card without reads as a technical sheet) : left of the
+    // name and the kind, the two lines' height ; Game UI -> Item cards : icon. The content below keeps the full width
+    const float hx0 = bx, hw0 = bw;                                     // the header's box ; restored after it
+    if (g_sheetIcon && ui_config().cardIcon && g_cardIcon) {
+        const float iz = snap(lh * 2.0f), gap = snap(6.0f * S);
+        dTexQuadState(dev, g_cardIcon);
+        tquad(dev, bx, top, iz, iz, 0.0f, 1.0f, 0.0f, 1.0f, with_alpha(0xFFFFFFFFu, A), with_alpha(0xFFFFFFFFu, A));
+        dSetTex(dev, 0, 0); cs(dev);
+        bx = snap(bx + iz + gap); bw = snap(bw - iz - gap);
+    }
     // 1) the name, the badges right
     const char* BADGE[2] = { item_rare(g_card) ? "Rare" : 0, item_ex(g_card) ? "Ex" : 0 };
     const u32 BCOL[2] = { 0xFF2F5FB8u, 0xFF2E8A46u };
@@ -1963,6 +2089,7 @@ static float card_draw_sheet(const Frame& f, const Metrics& k, float bx, float b
     }
     fo->begin(dev);
     for (int b = 0; b < 2; ++b) if (BADGE[b]) fo->draw_lc(dev, snap(bxs[b] + (bws[b] - fo->measure(BADGE[b], btz)) * 0.5f), ty, BADGE[b], btz, with_alpha(0xFFFFFFFFu, A), sh, k.ow);
+    need((bx - hx0) + fo->measure(title, snap(tz * 1.04f)) + 6.0f * S + (bx + bw - right));
     { char cut[96]; fo->draw_lc(dev, bx, ty, fit_text(fo, title, snap(tz * 1.04f), right - bx - 6.0f * S, cut, sizeof(cut)), snap(tz * 1.04f), with_alpha(cTitle, A), sh, k.ow); }
     y = snap(y + lh);
     // 2) the kind ; the item level at the right
@@ -1974,16 +2101,165 @@ static float card_draw_sheet(const Frame& f, const Metrics& k, float bx, float b
             if (kind[0]) { char cut[96]; fo->draw_lc(dev, bx, ky, fit_text(fo, kind, sz, bw - (il[0] ? fo->measure(il, sz) + 10.0f * S : 0.0f), cut, sizeof(cut)), sz, with_alpha(cLab, A), sh, k.ow); }
             y = snap(y + lh);
         } }
+    if (bx != hx0) { y = snap(fmaxf(y, top + lh * 2.0f)); bx = hx0; bw = hw0; }   // under the icon : the full width again
+    }
+    // 3') LIKE THE GAME (Game UI -> Item cards, 2026-11-29) : the game's description, its lines in its order, wrapped to the
+    // column -- AioHUD's look (font, colours, box), the client's arrangement
+    const bool gameLayout = ui_config().cardOrder == 1;
+    if (gameLayout && ui_config().cardPages != 2) {
+        // THE GAME'S TEXT, in ONE page or TWO (the stats, then the augments) -- not the game's own pages (a tester 2026-11-29 :
+        // "comme le jeu, mais en une seule page"). Its lines in order ; in two columns only when every line fits half the card
+        // a line : plain text, or STAT CHIPS (the game's "DEF:171 HP+138" read stat by stat, drawn "DEF 171   HP +138")
+        struct GL { char s[160]; u32 c; bool right; int nc; CardStat cs[8]; float w; };
+        static GL gl[64]; int ng = 0;
+        const float chipGap = snap(sz * 1.1f), nvGap = snap(sz * 0.32f);
+        auto chip_w = [&](const CardStat& c) { return fo->measure(c.name, sz) + nvGap + fo->measure(c.val, sz); };
+        auto push = [&](const char* s, u32 c, bool right) { if (ng < 64) { GL& g = gl[ng++]; lstrcpynA(g.s, s, sizeof(g.s)); g.c = c; g.right = right; g.nc = 0; g.w = fo->measure(s, sz); } };
+        // a description line : its stats as chips, wrapped at stat boundaries to the card's width ; a sentence stays text
+        auto push_desc = [&](const char* ln) {
+            CardStat cs[16]; int n = 0;
+            if (!card_stat_line(ln, cs, 16, n) || n <= 0) { char wl[3][160]; const int nw = wrap_lines(fo, ln, sz, bw, wl, 3); for (int j = 0; j < nw; ++j) push(wl[j], cVal, false); return; }
+            int i = 0;
+            while (i < n && ng < 64) {
+                GL& g = gl[ng++]; g.s[0] = 0; g.c = cVal; g.right = false; g.nc = 0; g.w = 0.0f;
+                while (i < n && g.nc < 8) { const float cw = chip_w(cs[i]) + (g.nc ? chipGap : 0.0f);
+                    if (g.nc && g.w + cw > bw) break; g.cs[g.nc++] = cs[i++]; g.w += cw; }
+            }
+        };
+        const char* ilv = X && X->ilvl[0] ? X->ilvl : 0; (void)ilv;
+        char augs[16][160]; int na = 0;
+        if (X) { const char* q = X->aug; while (*q && na < 16) { int o = 0; while (*q && *q != '\n' && o < 159) augs[na][o++] = *q++; augs[na][o] = 0; if (*q == '\n') ++q; if (augs[na][0]) ++na; } }
+        const bool two = ui_config().cardPages == 1 && na > 0;
+        const int pg = two ? card_page_follow(g_cardCur, X ? X->id : 0, X ? X->page : 0, 2) : 0;
+        if (pg == 0) {
+            static char md[40][200]; const int nm = desc_mended(g_card.desc, md, 40);
+            for (int li = 0; li < nm; ++li) {
+                char* ln = md[li];
+                // ""Cover": Physical damage converted to MP +41" : the ability's name a label line, its effect under it (the
+                // user 2026-11-29 : break after the colon rather than wrap "to MP +41")
+                const char* c = strstr(ln, "\": ");
+                if (ln[0] == '"' && c && c - ln < 40) {
+                    char lab[48]; const int L = (int)(c - ln - 1) < 47 ? (int)(c - ln - 1) : 47; memcpy(lab, ln + 1, L); lab[L] = 0;
+                    push(lab, 0xFFD4B276u, false); push_desc(c + 3);
+                } else push_desc(ln);
+            }
+            if (g_card.level > 0) {
+                char lv[200]; int o = _snprintf(lv, sizeof(lv), "Lv.%d ", g_card.level); const unsigned all = 0x7FFFFEu;
+                if ((g_card.jobs & all) == all) _snprintf(lv + o, sizeof(lv) - o, "All Jobs");
+                else { const int o0 = o; for (int j = 1; j <= 22 && o < (int)sizeof(lv) - 6; ++j) if (g_card.jobs & (1u << j)) o += _snprintf(lv + o, sizeof(lv) - o, "%s%s", o > o0 ? "/" : "", JOBS3[j]); }
+                lv[sizeof(lv) - 1] = 0; push(lv, cDim, false); }
+        }
+        if (pg == 1 || !two) { if (ench[0]) push(ench, 0xFF9CC8FFu, true); for (int i = 0; i < na; ++i) push(augs[i], cAug, false); }
+        else if (ench[0]) push(ench, 0xFF9CC8FFu, true);
+        // two columns : every left-aligned line fits half the card
+        const float cg2 = snap(10.0f * S), halfD = snap((decW - cg2) * 0.5f);
+        bool cols2 = ui_config().cardCols == 2 && ng >= 6;
+        float mw = 0.0f; for (int i = 0; i < ng; ++i) { const float w = gl[i].w; if (w > mw) mw = w; if (!gl[i].right && w > halfD) cols2 = false; }
+        need(cols2 ? 2.0f * mw + cg2 : mw);
+        const float half = snap((bw - cg2) * 0.5f);
+        y = snap(y + 3.0f * S); cs(dev); flat(dev, bx, y, bw, 1.0f, with_alpha(0x26C8D6EAu, A)); y = snap(y + 3.0f * S); fo->begin(dev);
+        const int per = cols2 ? (ng + 1) / 2 : ng;
+        const float lhG = snap(lh * 1.1f);                                // a little more leading : the lines breathe
+        for (int i = 0; i < ng; ++i) {
+            const int col = cols2 ? i / per : 0, row = cols2 ? i % per : i;
+            const float cx = snap(bx + (float)col * (half + cg2)), cw = cols2 ? half : bw, ry = snap(y + (float)row * lhG + lhG * 0.5f);
+            if (gl[i].nc) {                                               // the chips : name soft, value bright, a gap between stats
+                float x = cx;
+                for (int c = 0; c < gl[i].nc; ++c) {
+                    const CardStat& s = gl[i].cs[c];
+                    fo->draw_lc(dev, snap(x), ry, s.name, sz, with_alpha(cName, A), sh, k.ow); x += fo->measure(s.name, sz) + nvGap;
+                    fo->draw_lc(dev, snap(x), ry, s.val, sz, with_alpha(cVal, A), sh, k.ow); x += fo->measure(s.val, sz) + chipGap;
+                }
+            } else fo->draw_lc(dev, gl[i].right ? snap(cx + cw - gl[i].w) : cx, ry, gl[i].s, sz, with_alpha(gl[i].c, A), sh, k.ow);
+        }
+        y = snap(y + (float)per * lhG);
+        if (two) {
+            const float ar = 3.5f * S, ax = snap(bx + bw - ar - 2.0f * S), ay = snap(y + lh * 0.5f);
+            cs(dev); tri(dev, ax - ar, ay - ar * 0.7f, ax + ar, ay - ar * 0.7f, ax, ay + ar * 0.8f, with_alpha(0xFFE4EAF2u, A));
+            char pn[40]; sprintf(pn, "%s  %d / 2", pg == 0 ? gtr("Augments", "Augments") : gtr("Stats", "Stats"), pg + 1); fo->begin(dev);
+            fo->draw_lc(dev, snap(ax - ar - 6.0f * S - fo->measure(pn, sz * 0.85f)), ay, pn, sz * 0.85f, with_alpha(cDim, A), sh, k.ow);
+            y = snap(y + lh);
+        }
+        if (const char* sig = native_item_signature(g_card.id)) {
+            char sb[32]; _snprintf(sb, sizeof(sb), "[%s]", sig); sb[sizeof(sb) - 1] = 0; fo->begin(dev);
+            fo->draw_lc(dev, snap(bx + bw - fo->measure(sb, sz)), snap(y + lh * 0.5f), sb, sz, with_alpha(0xFFC9D3E0u, A), sh, k.ow); y = snap(y + lh);
+        }
+        return y;
+    }
+    if (gameLayout) {
+        // THE CLIENT'S PAGES (measured 2026-11-29 on its own card) : at most 12 lines -- the name and the kind, then page 1 = the
+        // description's first lines + "Lv.. jobs" + the rank line + the item level ; the next pages = the rest of the description
+        // (+ the item level) ; the last = the augments. numpad - / Y turn them (the client's card, hidden, turns : we follow
+        // its page). The split is by the DESCRIPTION'S OWN LINES (the game's), as the game does
+        const char* ilv = X && X->ilvl[0] ? X->ilvl : 0;
+        const int foot1 = (g_card.level > 0 ? 1 : 0) + (ench[0] ? 1 : 0) + (ilv ? 1 : 0), footN = ilv ? 1 : 0;
+        const int cap1 = 10 - foot1 > 1 ? 10 - foot1 : 1, capN = 10 - footN;
+        const char* dl[40]; int dlen[40], nd = 0;                         // the description's lines (pointers into g_card.desc)
+        for (const char* q = g_card.desc; *q && nd < 40; ) { const char* e = q; while (*e && *e != '\n') ++e; if (e > q) { dl[nd] = q; dlen[nd] = (int)(e - q); ++nd; } q = *e ? e + 1 : e; }
+        const int nDesc = nd <= cap1 ? 1 : 1 + (nd - cap1 + capN - 1) / capN;
+        const bool hasAug = X && X->aug[0];
+        const int total = nDesc + (hasAug ? 1 : 0);
+        const int pg = X && X->page < total ? X->page : 0;
+        y = snap(y + 3.0f * S); cs(dev); flat(dev, bx, y, bw, 1.0f, with_alpha(0x26C8D6EAu, A)); y = snap(y + 3.0f * S); fo->begin(dev);
+        if (pg < nDesc) {
+            const int from = pg == 0 ? 0 : cap1 + (pg - 1) * capN, to = pg == 0 ? (nd < cap1 ? nd : cap1) : (from + capN < nd ? from + capN : nd);
+            for (int i = from; i < to; ++i) {
+                char ln[200]; const int L = dlen[i] < 199 ? dlen[i] : 199; memcpy(ln, dl[i], L); ln[L] = 0;
+                char wl[3][160]; const int nw = wrap_lines(fo, ln, sz, bw, wl, 3);
+                for (int j = 0; j < nw; ++j) { need(fo->measure(wl[j], sz)); fo->draw_lc(dev, bx, snap(y + lh * 0.5f), wl[j], sz, with_alpha(cVal, A), sh, k.ow); y = snap(y + lh); }
+            }
+            if (pg == 0 && g_card.level > 0) {                           // "Lv.99 All Jobs", as the game, under the first lines
+                char lv[200]; int o = _snprintf(lv, sizeof(lv), "Lv.%d ", g_card.level);
+                const unsigned all = 0x7FFFFEu;
+                if ((g_card.jobs & all) == all) _snprintf(lv + o, sizeof(lv) - o, "All Jobs");
+                else { const int o0 = o; for (int j = 1; j <= 22 && o < (int)sizeof(lv) - 6; ++j) if (g_card.jobs & (1u << j)) o += _snprintf(lv + o, sizeof(lv) - o, "%s%s", o > o0 ? "/" : "", JOBS3[j]); }
+                lv[sizeof(lv) - 1] = 0;
+                char wl[3][160]; const int nw = wrap_lines(fo, lv, sz, bw, wl, 3);
+                for (int j = 0; j < nw; ++j) { fo->draw_lc(dev, bx, snap(y + lh * 0.5f), wl[j], sz, with_alpha(cVal, A), sh, k.ow); y = snap(y + lh); }
+            }
+            if (pg == 0 && ench[0]) { fo->draw_lc(dev, snap(bx + bw - fo->measure(ench, sz)), snap(y + lh * 0.5f), ench, sz, with_alpha(0xFF9CC8FFu, A), sh, k.ow); y = snap(y + lh); }
+        } else {                                                          // the augments' page : "[1]Attack+30 ..." as it reads
+            const char* q = X->aug;
+            while (*q) {
+                char ln[160]; int o = 0; while (*q && *q != '\n' && o < 159) ln[o++] = *q++; ln[o] = 0; if (*q == '\n') ++q;
+                if (!ln[0]) continue;
+                char wl[3][160]; const int nw = wrap_lines(fo, ln, sz, bw, wl, 3);
+                for (int j = 0; j < nw; ++j) { fo->draw_lc(dev, bx, snap(y + lh * 0.5f), wl[j], sz, with_alpha(cAug, A), sh, k.ow); y = snap(y + lh); }
+            }
+        }
+        if (total > 1) {                                                  // more pages : the game's little down arrow, bottom right
+            const float ar = 3.5f * S, ax = snap(bx + bw - ar - 2.0f * S), ay = snap(y + lh * 0.5f);
+            cs(dev); tri(dev, ax - ar, ay - ar * 0.7f, ax + ar, ay - ar * 0.7f, ax, ay + ar * 0.8f, with_alpha(0xFFE4EAF2u, A));
+            char pn[16]; sprintf(pn, "%d / %d", pg + 1, total); fo->begin(dev);
+            fo->draw_lc(dev, snap(ax - ar - 6.0f * S - fo->measure(pn, sz * 0.85f)), ay, pn, sz * 0.85f, with_alpha(cDim, A), sh, k.ow);
+            y = snap(y + lh);
+        }
+        // the maker (a signed piece) : its own line, bottom right
+        if (const char* sig = native_item_signature(g_card.id)) {
+            char sb[32]; _snprintf(sb, sizeof(sb), "[%s]", sig); sb[sizeof(sb) - 1] = 0; fo->begin(dev);
+            fo->draw_lc(dev, snap(bx + bw - fo->measure(sb, sz)), snap(y + lh * 0.5f), sb, sz, with_alpha(0xFFC9D3E0u, A), sh, k.ow); y = snap(y + lh);
+        }
+        return y;                                                         // the game's pages : sections 3 to 5 are not ours here
+    }
+    if (!gameLayout) {
     // 3) the description : stats and effects
     CardStat st[48]; int ns = 0;
     char eff[12][200]; int ne = 0;
     card_parse_desc(st, ns, eff, ne);
-    if (ns) {
+    {   int augN = 0; if (X) for (const char* q = X->aug; *q; ++q) if (*q == '\n' || !q[1]) ++augN;
+        // two pages when the whole card would be long (a Nyame mail : ~30 stat lines + its augments) AND page 2 has something
+        g_cardPaged = ui_config().cardPages != 0 && X && (ne > 0 || augN > 0);   // two pages (or the game's : by family, two)
+        g_cardPage = g_cardPaged ? card_page_follow(g_cardCur, X->id, X->page, 2) : 0; }
+    if (ns && !(g_cardPaged && g_cardPage == 1)) {
         y = snap(y + 3.0f * S); cs(dev); flat(dev, bx, y, bw, 1.0f, with_alpha(0x26C8D6EAu, A)); y = snap(y + 3.0f * S); fo->begin(dev);
         // by FAMILY, in the job's order ; inside one, the stats looked for first
         int ord[SG_N]; stat_group_order(ord);
         int gk[48], rk[48], idx[48];
-        for (int i = 0; i < ns; ++i) { stat_class(st[i].name, gk[i], rk[i]); if (st[i].pet) rk[i] += 100; idx[i] = i; }   // the pet's after ours, in the same family
+        for (int i = 0; i < ns; ++i) { stat_class(st[i].name, gk[i], rk[i]); if (st[i].pet) rk[i] += 100; idx[i] = i;   // the pet's after ours, in the same family
+            // the item's BASE (a weapon's DMG / Delay, armour's DEF) : first in the top grid, before HP / MP (a tester's card,
+            // 2026-11-28 : "DEF 116 HP +22 MP +29" -- the DEF was lost inside Defense, far from them)
+            if (!st[i].pet) { static const char* const BASE[3] = { "DMG", "Delay", "DEF" };
+                for (int b = 0; b < 3; ++b) if (!_stricmp(st[i].name, BASE[b])) { gk[i] = SG_ATTR; rk[i] = -10 + b; } } }
         int pos[SG_N]; for (int g = 0; g < SG_N; ++g) pos[ord[g]] = g;
         for (int i = 1; i < ns; ++i) { const int v = idx[i]; int j = i - 1;   // stable insertion sort
             while (j >= 0 && (pos[gk[idx[j]]] > pos[gk[v]] || (pos[gk[idx[j]]] == pos[gk[v]] && rk[idx[j]] > rk[v]))) { idx[j + 1] = idx[j]; --j; }
@@ -1991,6 +2267,21 @@ static float card_draw_sheet(const Frame& f, const Metrics& k, float bx, float b
         CardStat sorted[48]; for (int i = 0; i < ns; ++i) sorted[i] = st[idx[i]];
         int gs[48]; for (int i = 0; i < ns; ++i) gs[i] = gk[idx[i]];
         for (int i = 0; i < ns; ++i) st[i] = sorted[i];
+        // v2 : the WORN piece records its stats ; the CANDIDATE shows, beside each, what it gains (green) / loses (red)
+        char dlt[48][12]; int dsg[48]; for (int i = 0; i < ns; ++i) { dlt[i][0] = 0; dsg[i] = 0; }
+        if (v2 && g_cmpRole == 1) { g_cmpN = 0; for (int i = 0; i < ns && g_cmpN < 64; ++i) { lstrcpynA(g_cmp[g_cmpN].name, st[i].name, 40); g_cmp[g_cmpN].v = stat_num(st[i].val); ++g_cmpN; } g_cmpOk = true; }
+        if (v2 && g_cmpRole == 2 && g_cmpOk && ui_config().cardDelta) {
+            for (int i = 0; i < ns; ++i) {
+                float w = 0.0f; for (int c = 0; c < g_cmpN; ++c) if (!_stricmp(g_cmp[c].name, st[i].name)) { w = g_cmp[c].v; break; }
+                const float d = stat_num(st[i].val) - w; if (fabsf(d) < 0.5f) continue;
+                const bool pct = strchr(st[i].val, '%') != 0;
+                _snprintf(dlt[i], sizeof(dlt[i]), "%+d%s", (int)(d >= 0.0f ? d + 0.5f : d - 0.5f), pct ? "%" : ""); dlt[i][sizeof(dlt[i]) - 1] = 0;
+                dsg[i] = (d > 0.0f) != stat_lower_better(st[i].name) ? 1 : -1;
+            }
+        }
+        const float dz = snap(sz * 0.8f);
+        auto delta_w = [&](int i) { return dlt[i][0] ? fo->measure(dlt[i], dz) + 5.0f * S : 0.0f; };
+        auto delta_draw = [&](int i, float x, float ry) { if (dlt[i][0]) fo->draw_lc(dev, snap(x + 4.0f * S), ry, dlt[i], dz, with_alpha(dsg[i] > 0 ? 0xFF7CE07Cu : 0xFFFF7A6Au, A), sh, k.ow); };
         // READ AT A GLANCE (2026-11-27 : "les infos au premier coup d'oeil, vite lire ce que fait une piece") :
         //  - the ATTRIBUTES on one compact line ("STR +34  DEX +28 ...") ;
         //  - every other FAMILY a small column, the VALUE first, right-aligned in its own lane, then the name : the eye runs
@@ -1999,14 +2290,19 @@ static float card_draw_sheet(const Frame& f, const Metrics& k, float bx, float b
         if (a0) {   // the BASE (HP MP STR..CHR) : an aligned grid of 4 -- every value at the same place (a flowing line left
                     // uneven gaps : "beaucoup d'espace apres DEX")
             // as many columns as fit (4 on a wide card, 3 on a narrow one) : a name, its value, a gap
-            const float nameW = snap(fo->measure("MND", sz) + 5.0f * S), need = nameW + fo->measure("+999", sz) + 14.0f * S;
-            int nc4 = (int)(bw / need); if (nc4 > 4) nc4 = 4; if (nc4 < 2) nc4 = 2;
+            float nw0 = fo->measure("MND", sz); for (int i = 0; i < a0; ++i) { const float w = fo->measure(st[i].name, sz); if (w > nw0) nw0 = w; }
+            float dmax = 0.0f; for (int i = 0; i < a0; ++i) { const float w = delta_w(i); if (w > dmax) dmax = w; }
+            const float nameW = snap(nw0 + 5.0f * S), need_ = nameW + fo->measure("+999", sz) + dmax + 14.0f * S;
+            int nc4 = (int)(decW / need_); if (nc4 > 4) nc4 = 4; if (nc4 < 2) nc4 = 2;
+            need((float)(a0 < nc4 ? a0 : nc4) * need_);
             const float cw4 = snap(bw / (float)nc4);
             for (int i = 0; i < a0; ++i) {
                 const int r4 = i / nc4, c4 = i % nc4;
                 const float cx = snap(bx + (float)c4 * cw4), ry = snap(y + (float)r4 * lh + lh * 0.5f);
-                fo->draw_lc(dev, cx, ry, st[i].name, sz, with_alpha(cName, A), sh, k.ow);
-                fo->draw_lc(dev, snap(cx + nameW), ry, st[i].val, sz, with_alpha(cVal, A), sh, k.ow);
+                const bool base = v2 && (!_stricmp(st[i].name, "DEF") || !_stricmp(st[i].name, "DMG") || !_stricmp(st[i].name, "Delay"));   // the piece's own numbers : brighter
+                fo->draw_lc(dev, cx, ry, st[i].name, sz, with_alpha(base ? 0xFFD4B276u : cName, A), sh, k.ow);
+                fo->draw_lc(dev, snap(cx + nameW), ry, st[i].val, sz, with_alpha(base ? 0xFFF4E2B0u : cVal, A), sh, k.ow);
+                delta_draw(i, snap(cx + nameW + fo->measure(st[i].val, sz)), ry);
             }
             y = snap(y + (float)((a0 + nc4 - 1) / nc4) * lh + 4.0f * S);
         }
@@ -2029,20 +2325,30 @@ static float card_draw_sheet(const Frame& f, const Metrics& k, float bx, float b
                 cs(dev); flat(dev, snap(cx + tw2 + 6.0f * S), hy, snap(colW - tw2 - 6.0f * S), 1.0f, with_alpha(0x30D4B276u, A)); fo->begin(dev);
             }
             yy = snap(yy + lh * 0.9f);
+            const float cg2 = snap(10.0f * S), half = snap((colW - cg2) * 0.5f), halfD = snap((decW - cg2) * 0.5f);
+            bool two = ui_config().cardCols == 2 && b1 - b0 >= 3; float rw = 0.0f;
+            for (int i = b0; i < b1; ++i) { const float w = valLane + 6.0f * S + fo->measure(st[i].name, sz) + delta_w(i); if (w > rw) rw = w; if (w > halfD) two = false; }
+            need(two ? 2.0f * rw + cg2 : rw);
+            const int perCol = two ? (b1 - b0 + 1) / 2 : b1 - b0;   // column-major : the left half first, then the right
             for (int i = b0; i < b1; ++i) {
-                const float ry = snap(yy + lh * 0.5f), vw = fo->measure(st[i].val, sz);
-                fo->draw_lc(dev, snap(cx + valLane - vw), ry, st[i].val, sz, with_alpha(cVal, A), sh, k.ow);
-                char cut[48]; fo->draw_lc(dev, snap(cx + valLane + 6.0f * S), ry, fit_text(fo, st[i].name, sz, colW - valLane - 6.0f * S, cut, sizeof(cut)), sz, with_alpha(cName, A), sh, k.ow);
-                yy = snap(yy + lh);
+                const int j = i - b0, col = j / perCol, row = j % perCol;
+                const float ccx = snap(cx + (float)col * (half + cg2)), cwd = two ? half : colW;
+                const float ry = snap(yy + (float)row * lh + lh * 0.5f), vw = fo->measure(st[i].val, sz);
+                fo->draw_lc(dev, snap(ccx + valLane - vw), ry, st[i].val, sz, with_alpha(cVal, A), sh, k.ow);
+                char cut[48]; const char* nm = fit_text(fo, st[i].name, sz, cwd - valLane - 6.0f * S - delta_w(i), cut, sizeof(cut));
+                fo->draw_lc(dev, snap(ccx + valLane + 6.0f * S), ry, nm, sz, with_alpha(cName, A), sh, k.ow);
+                delta_draw(i, snap(ccx + valLane + 6.0f * S + fo->measure(nm, sz)), ry);
             }
+            yy = snap(yy + (float)perCol * lh);
             yy0 = snap(yy + 4.0f * S);
             b0 = b1;
         }
         y = yy0;
     }
-    if (ne) {
+    if (ne && !(g_cardPaged && g_cardPage == 0)) {
         y = snap(y + 4.0f * S);
         for (int i = 0; i < ne; ++i) {
+            need(fminf(decW, fo->measure(eff[i], sz) + 12.0f * S));
             char wl[8][160]; const int nw = wrap_lines(fo, eff[i], sz, bw - 12.0f * S, wl, 8);
             for (int j = 0; j < nw; ++j) {
                 const float ry = snap(y + lh * 0.5f);
@@ -2052,10 +2358,12 @@ static float card_draw_sheet(const Frame& f, const Metrics& k, float bx, float b
             }
         }
     }
+    }
     // 4) the augments (their rank / path at the right of the label)
-    if ((X && X->aug[0]) || ench[0]) {
+    if (((X && X->aug[0]) || ench[0]) && !(g_cardPaged && g_cardPage == 0)) {
         y = snap(y + 4.0f * S); cs(dev); flat(dev, bx, y, bw, 1.0f, with_alpha(0x26C8D6EAu, A)); y = snap(y + 4.0f * S); fo->begin(dev);
         const float ry = snap(y + lh * 0.5f);
+        need(fo->measure(gtr("Augments", "Augments"), sz) + (ench[0] ? fo->measure(ench, sz) + 12.0f * S : 0.0f));
         fo->draw_lc(dev, bx, ry, gtr("Augments", "Augments"), sz, with_alpha(0xFFE8D9B0u, A), sh, k.ow);
         if (ench[0]) { char cut[64]; const char* t = fit_text(fo, ench, sz, bw - fo->measure("Augments", sz) - 12.0f * S, cut, sizeof(cut)); fo->draw_lc(dev, snap(bx + bw - fo->measure(t, sz)), ry, t, sz, with_alpha(0xFF9CC8FFu, A), sh, k.ow); }
         y = snap(y + lh);
@@ -2066,10 +2374,11 @@ static float card_draw_sheet(const Frame& f, const Metrics& k, float bx, float b
                 if (!ln[0]) continue;
                 const char* t = ln; if (t[0] == '[' && t[1] && t[2] == ']') t += 3;   // "[1]HP+80" -> "HP+80" (the order is the line's)
                 CardStat a2[8]; int na = 0;
-                if (card_stat_line(t, a2, 8, na)) {
+                if (!gameLayout && card_stat_line(t, a2, 8, na)) {   // like the game : the augment's own line, as it reads
                     const float lane = snap(fo->measure("+999%", sz) + 2.0f * S);   // value first, as the families'
                     for (int i = 0; i < na; ++i) { const float ay = snap(y + lh * 0.5f);
                         fo->draw_lc(dev, snap(bx + lane - fo->measure(a2[i].val, sz)), ay, a2[i].val, sz, with_alpha(cAug, A), sh, k.ow);
+                        need(lane + 6.0f * S + fo->measure(a2[i].name, sz));
                         fo->draw_lc(dev, snap(bx + lane + 6.0f * S), ay, a2[i].name, sz, with_alpha(cAug, A), sh, k.ow);
                         y = snap(y + lh); }
                 } else {
@@ -2081,7 +2390,7 @@ static float card_draw_sheet(const Frame& f, const Metrics& k, float bx, float b
     }
     // 5) the level and the jobs, quiet
     float lastLvW = -1.0f;                                              // its last line's width (the maker goes beside it)
-    if (g_card.level > 0) {
+    if (g_card.level > 0 && !(g_cardPaged && g_cardPage == 1)) {   // paged : with the stats (can I wear it)
         char lv[200]; int o = _snprintf(lv, sizeof(lv), "Lv.%d  ", g_card.level);
         const unsigned all = 0x7FFFFEu;
         if ((g_card.jobs & all) == all) _snprintf(lv + o, sizeof(lv) - o, "All Jobs");
@@ -2091,6 +2400,7 @@ static float card_draw_sheet(const Frame& f, const Metrics& k, float bx, float b
         char wl[3][160]; const int nw = wrap_lines(fo, lv, sz, bw, wl, 3);
         for (int j = 0; j < nw; ++j) { fo->draw_lc(dev, bx, snap(y + lh * 0.5f), wl[j], sz, with_alpha(cDim, A), sh, k.ow); y = snap(y + lh); }
         if (nw > 0) lastLvW = fo->measure(wl[nw - 1], sz);
+        need(fminf(decW, fo->measure(lv, sz)));
     }
     // its MAKER (a crafted, signed piece) as the client writes it : "[Name]" at the bottom right -- on the level's last
     // line when there is room, else on its own line (2026-11-28 : under the name it "n'est pas beau")
@@ -2102,7 +2412,20 @@ static float card_draw_sheet(const Frame& f, const Metrics& k, float bx, float b
         if (own) { ly = snap(y + lh * 0.5f); y = snap(y + lh); }
         fo->draw_lc(dev, snap(bx + bw - sw), ly, sb, sz, with_alpha(0xFFC9D3E0u, A), sh, k.ow);
     }
+    if (g_cardPaged) {                                                  // "1 / 2" and the game's down arrow : more on the other page
+        // v2 : on the level's line when it has room (one line less) ; else its own
+        const bool onLv = v2 && lastLvW >= 0.0f && !native_item_signature(g_card.id) && lastLvW + 160.0f * S < bw;
+        if (onLv) y = snap(y - lh);
+        const float ar = 3.5f * S, ax = snap(bx + bw - ar - 2.0f * S), ay = snap(y + lh * 0.5f);
+        cs(dev); tri(dev, ax - ar, ay - ar * 0.7f, ax + ar, ay - ar * 0.7f, ax, ay + ar * 0.8f, with_alpha(0xFFE4EAF2u, A));
+        char pn[24]; sprintf(pn, "%s  %d / 2", g_cardPage == 0 ? gtr("Augments, effects", "Augments, effets") : gtr("Stats", "Stats"), g_cardPage + 1); fo->begin(dev);
+        fo->draw_lc(dev, snap(ax - ar - 6.0f * S - fo->measure(pn, sz * 0.85f)), ay, pn, sz * 0.85f, with_alpha(cDim, A), sh, k.ow);
+        y = snap(y + lh);
+    }
     return y;
+}
+static float card_draw_sheet_icon(const Frame& f, const Metrics& k, float bx, float bw, float top, const ItemExtra* X, float A) {
+    g_sheetIcon = true; const float r = card_draw_sheet(f, k, bx, bw, top, X, A); g_sheetIcon = false; return r;
 }
 void card_draw(const Frame& f, const Metrics& k, float bx, float bw, float top, float bottom, float tO, float A, bool above) {
         const float S = k.S; const u32 dev = f.dev; Font* fo = f.font; const UiConfig& C = ui_config();
@@ -2112,7 +2435,7 @@ void card_draw(const Frame& f, const Metrics& k, float bx, float bw, float top, 
         // badges in the top-right corner. AioHUD's box and font.
         const bool bare = g_cardBare; g_cardBare = false;          // one call
         const ItemExtra* bareX = g_cardBareX; g_cardBareX = nullptr;
-        if (bare) { g_cardBottom = card_draw_sheet(f, k, bx, bw, top, bareX, A * (0.0f * tO + 1.0f)); return; }   // the Equipment sheet's sections
+        if (bare) { g_cardBottom = card_draw_sheet_icon(f, k, bx, bw, top, bareX, A * (0.0f * tO + 1.0f)); return; }   // the Equipment sheet's sections
         const float ctz = snap(k.tz * 1.0f), clH = snap(ctz * 1.3f), cpad = bare ? 0.0f : snap(8.0f * S) + k.bi, icon = bare ? -6.0f * S : snap(32.0f * S);   // cpad : + the frame border (the width is the caller's : it lines up with its neighbours)
         float colX = snap(bx + cpad + icon + 6.0f * S); const float tw = bx + bw - cpad - colX;   // colX again once placed
         char title[96]; item_title(g_card, title, sizeof(title));
@@ -2536,9 +2859,9 @@ void persona_draw(const Frame& f) {
         // it. The content fitted into it : the text a touch smaller when it must (as the client's)
         const float sxP = f.screenW / (float)lastP.uiW, syP = f.screenH / (float)lastP.uiH;
         const float cW = snap((float)(lastP.rx1 - lastP.rx0) * sxP), cH = snap((float)(lastP.ry1 - lastP.ry0) * syP);
-        float lzz = k.tz;
-        auto needH = [&](float z) { return 2.0f * (snap(7.0f * S) + k.bi) + 4.0f * snap(z * 1.15f) + 6.0f * S + 3.0f * snap(z * 1.25f + 5.0f * S + 5.0f * S) + 6.0f * S + 7.0f * snap(z * 1.12f); };
-        for (int it = 0; it < 12 && needH(lzz) > cH + 2.0f * k.bi && lzz > k.tz * 0.7f; ++it) lzz = snap(lzz * 0.96f);
+        // the menus' text size, never shrunk to the client's rect (it was, down to 70 % : "Status, texte trop petit" at a
+        // tester's menuscale 1.2) : the box grows instead, and menu_place keeps the neighbours off it
+        const float lzz = k.tz;
         const float jz = snap(lzz * 0.9f), gaugeBlk = snap(lzz * 1.25f + 5.0f * S + 5.0f * S), attrStep = snap(lzz * 1.12f), headL = snap(lzz * 1.15f / 0.85f);
         char mj[48] = "", sj[48] = "";
         _snprintf(mj, sizeof(mj), "%s %d", d.mjob >= 1 && d.mjob <= 22 ? JOB_FULL[d.mjob] : "?", d.mlvl); mj[sizeof(mj) - 1] = 0;
@@ -2549,10 +2872,12 @@ void persona_draw(const Frame& f) {
         float w = cW - 2.0f * pad + 2.0f * k.bi;                              // the content width inside the client's rect
         { const float wn = fo->measure(nm, snap(lzz * 1.12f)); if (wn > w) w = wn;
           const float w2 = fo->measure(mj, jz); if (w2 > w) w = w2; const float w3 = fo->measure(sj, jz); if (w3 > w) w = w3; }
+        { const float lw = fo->measure("MP", lzz) + 10.0f * S, wh = lw + fo->measure(hpS, lzz), wmp = lw + fo->measure(mpS, lzz);   // the gauge lines, full size
+          if (wh > w) w = wh; if (wmp > w) w = wmp; }
         float bw = snap(w + 2.0f * pad); const float bh = snap(fmaxf(cH + 2.0f * k.bi, pad + 4.0f * headL * 0.85f + 6.0f * S + 3.0f * gaugeBlk + 6.0f * S + 7.0f * attrStep + pad));
         if (s_mlMs && now - s_mlMs < 300u && s_mlW > bw) bw = s_mlW;           // the Master Level box under it is wider : the same width
         float bx, by; place(lastP, bw, bh, bx, by);
-        const int jm = menu_place(f, __LINE__, bx, by, bw, bh);
+        const int jm = menu_place(f, __LINE__, bx, by, bw, bh, nullptr, 0.0f, true);   // Status : the anchor
         persBottom = by + bh; persX = bx; persW = bw;          // its REST place : the Master Level box hangs from it (it slides on its own)
         g_persRx = bx; g_persRy = by; g_persRw = bw; g_persRh = bh; g_persAtMs = now;
         const float tO = ease_out(((float)(now - g_persB.openMs) / 1000.0f) / 0.08f);
@@ -2575,12 +2900,15 @@ void persona_draw(const Frame& f) {
                 y = snap(y + 3.0f * S); }
             auto gauge = [&](const char* lab, int cur, unsigned mx, u32 c0, u32 c1, u32 vc2) {
                 const float ty = snap(y + lzz * 0.55f);
-                char a2[16], b2[16]; sprintf(a2, "%d", cur); sprintf(b2, " / %u", mx);
+                // "cur / max" : the max in the GAUGE's colour, the same size (the user 2026-11-29 : a grey, smaller max read
+                // as disabled -- it is the maximum, not a footnote) ; the current one the brighter ; only the "/" grey
+                char a2[16], m2[16]; sprintf(a2, "%d", cur); sprintf(m2, "%u", mx);
                 fo->begin(dev);
                 fo->draw_lc(dev, L, ty, lab, lzz, with_alpha(cLab, A), sh, k.ow);
-                const float wb = fo->measure(b2, snap(lzz * 0.9f));
-                fo->draw_lc(dev, snap(R - wb), ty, b2, snap(lzz * 0.9f), with_alpha(0xFF56627Au, A), sh, k.ow);
-                fo->draw_lc(dev, snap(R - wb - fo->measure(a2, lzz)), ty, a2, lzz, with_alpha(vc2, A), sh, k.ow);
+                const float wm = fo->measure(m2, lzz), ws = fo->measure(" / ", lzz);
+                fo->draw_lc(dev, snap(R - wm), ty, m2, lzz, with_alpha(c0, A), sh, k.ow);
+                fo->draw_lc(dev, snap(R - wm - ws), ty, " / ", lzz, with_alpha(0xFF56627Au, A), sh, k.ow);
+                fo->draw_lc(dev, snap(R - wm - ws - fo->measure(a2, lzz)), ty, a2, lzz, with_alpha(vc2, A), sh, k.ow);
                 const float gy = snap(y + lzz * 1.3f), gh = snap(5.0f * S), r = gh * 0.5f;
                 const float fr = mx ? fminf(1.0f, fmaxf(0.0f, (float)cur / (float)mx)) : 0.0f;
                 cs(dev);
@@ -2603,8 +2931,8 @@ void persona_draw(const Frame& f) {
             for (int a = 0; a < 7; ++a) {
                 const float cy = snap(y + (float)a * attrStep + attrStep * 0.5f);
                 fo->draw_lc(dev, snap(L + 2.0f * S), cy, ATTR[a], lzz, with_alpha(cLab, A), sh, k.ow);
-                fo->draw_lc(dev, snap(baseR - fo->measure(av[a], lzz)), cy, av[a], lzz, with_alpha(cVal, A), sh, k.ow);
-                if (ad[a][0]) fo->draw_lc(dev, snap(R - fo->measure(ad[a], lzz)), cy, ad[a], lzz, with_alpha(d.added[a] > 0 ? 0xFF7CE07Cu : 0xFFFF7A6Au, A), sh, k.ow);
+                draw_num_r(dev, fo, baseR, cy, av[a], lzz, with_alpha(cVal, A), sh, k.ow);   // tabular : the column lines up
+                if (ad[a][0]) draw_num_r(dev, fo, R, cy, ad[a], lzz, with_alpha(d.added[a] > 0 ? 0xFF7CE07Cu : 0xFFFF7A6Au, A), sh, k.ow);
             }
         }
     }
@@ -2631,7 +2959,7 @@ void persona_draw(const Frame& f) {
         // with the stats shown : RIGHT UNDER them, their left edge (2026-11-20 : the client's rect put it at the bottom of
         // the screen, on the chat, far from the stats it belongs to)
         if (persBottom > 0.0f) { bx = persX; by = snap(persBottom + 3.0f * S); if (by + bh > f.screenH - 4.0f) by = snap(f.screenH - 4.0f - bh); }
-        const int jm = menu_place(f, __LINE__, bx, by, bw, bh);   // glued under the stats (theme kit)
+        const int jm = menu_place(f, __LINE__, bx, by, bw, bh, nullptr, 0.0f, true);   // under the stats : part of the anchor
         const float tO = ease_out(((float)(now - g_lvlB.openMs) / 1000.0f) / 0.08f);
         by = snap(by + (1.0f - tO) * 4.0f * S);
         const float A = g_lvlB.vis * tO;
@@ -4325,7 +4653,12 @@ static bool equip_sheet_draw(const Frame& f) {
     if (last.gilOk) gil = last.gil;                                     // the poller's (rule 6 : no memory read here)
     char gilS[32]; thousands(gil, gilS); strcat(gilS, " G");
     const float coinZ = snap(k.capH * 1.0f), gilW = snap(coinZ + 5.0f * S + fo->measure(gilS, tz));
-    const float colS = snap(fmaxf(92.0f * S, gilW)), colB = snap(4.0f * cell + 3.0f * cg), colL = snap(310.0f * S);
+    const float colS = snap(fmaxf(92.0f * S, gilW)), colB = snap(4.0f * cell + 3.0f * cg), colLmax = snap(310.0f * S);
+    // THE RIGHT PANEL AS WIDE AS ITS CONTENT (the user 2026-11-29 : one column of stats in a panel built for two "desequilibre
+    // toute la page") : the list's longest name and the card's natural width, measured LAST frame ; never past the old width
+    static float s_eqsNeedL = 0.0f, s_eqsNeedC = 0.0f;
+    const float colL = snap(fminf(colLmax, fmaxf(200.0f * S, fmaxf(s_eqsNeedL, s_eqsNeedC))));
+    float needL = 0.0f, needC = 0.0f;
     // the heights from the CONTENT (2026-11-27 : the stats were spaced to fill a fixed height -- "tres aere")
     const float step0 = snap(tz * 1.4f);
     const float gaugeBlk = snap(tz * 1.3f + 5.0f * S + 8.0f * S), attrStep = snap(tz * 1.2f);
@@ -4496,10 +4829,11 @@ static bool equip_sheet_draw(const Frame& f) {
                 const float ty = snap(y + tz * 0.55f);
                 fo->begin(dev);
                 fo->draw_lc(dev, xS, ty, lab, lz, with_alpha(cLab, A), sh, k.ow);
-                sprintf(a, "%d", cur); sprintf(b, " / %u", mx);
-                const float wb = fo->measure(b, snap(lz * 0.9f));
-                fo->draw_lc(dev, snap(xS + colS - wb), ty, b, snap(lz * 0.9f), with_alpha(cDim, A), sh, k.ow);
-                fo->draw_lc(dev, snap(xS + colS - wb - fo->measure(a, lz)), ty, a, lz, with_alpha(vc, A), sh, k.ow);
+                sprintf(a, "%d", cur); sprintf(b, "%u", mx);   // the max in the gauge's colour, the same size (as Status)
+                const float wm = fo->measure(b, lz), ws = fo->measure(" / ", lz);
+                fo->draw_lc(dev, snap(xS + colS - wm), ty, b, lz, with_alpha(c0, A), sh, k.ow);
+                fo->draw_lc(dev, snap(xS + colS - wm - ws), ty, " / ", lz, with_alpha(cDim, A), sh, k.ow);
+                fo->draw_lc(dev, snap(xS + colS - wm - ws - fo->measure(a, lz)), ty, a, lz, with_alpha(vc, A), sh, k.ow);
                 const float gy = snap(y + tz * 1.3f), gh = snap(5.0f * S), r = gh * 0.5f;
                 const float fr = mx ? fminf(1.0f, fmaxf(0.0f, (float)cur / (float)mx)) : 0.0f;
                 cs(dev);
@@ -4590,6 +4924,7 @@ static bool equip_sheet_draw(const Frame& f) {
                 const char* t = gtr("Storage Options", "Options de stockage");
                 fo->draw_lc(dev, snap(xL + 6.0f * S), cy, t, snap(tz * 0.9f), with_alpha(cLab, A), sh, k.ow);
                 const char* bn = oneBag >= 0 ? bag_short_name(oneBag) : 0;   // the bag listed, brass, at the row's right with its arrow
+                needL = fmaxf(needL, 6.0f * S + fo->measure(t, snap(tz * 0.9f)) + (bn ? 16.0f * S + fo->measure(bn, tz) + 14.0f * S : 8.0f * S));
                 if (bn) {
                     const float ar = 3.2f * S, ax = snap(xL + colL - 8.0f * S);
                     fo->draw_lc(dev, snap(ax - ar * 2.0f - 6.0f * S - fo->measure(bn, tz)), cy, bn, tz, with_alpha(0xFFFFDA8Au, A), sh, k.ow);
@@ -4603,6 +4938,7 @@ static bool equip_sheet_draw(const Frame& f) {
             const char* bn = mixed && r.bag >= 0 ? bag_short_name(r.bag) : 0;
             const float bz = snap(tz * 0.78f), bw0 = bn ? fo->measure(bn, bz) + 8.0f * S : 0.0f;
             if (bn) fo->draw_lc(dev, snap(xL + colL - 6.0f * S - fo->measure(bn, bz)), cy, bn, bz, with_alpha(r.bag == 0 ? 0xFFB4BECCu : 0xFFE8C88Au, A), sh, k.ow);
+            needL = fmaxf(needL, iz + 22.0f * S + bw0 + fo->measure(nm ? nm : "?", tz));
             char cut[64]; fo->draw_lc(dev, snap(xL + 6.0f * S + iz + 8.0f * S), cy, fit_text(fo, nm ? nm : "?", tz, colL - iz - 22.0f * S - bw0, cut, sizeof(cut)), tz, with_alpha(c, A), sh, k.ow);
         }
         if (!nRows) fo->draw_lc(dev, snap(xL + 6.0f * S), snap(lTop + rowH * 0.5f), gtr("Nothing else to wear here.", "Rien d'autre \xC3\xA0 porter ici."), tz, with_alpha(cDim, A), sh, k.ow);
@@ -4623,7 +4959,7 @@ static bool equip_sheet_draw(const Frame& f) {
                 if (!cellId || nx || now - pendMs > 400u || !shownId) { shownId = cellId; shownHasX = nx != nullptr; if (nx) shownX = *nx; pendMs = 0; }
             } else { pendMs = 0; if (const ItemExtra* nx = native_item_extra(cellId)) { shownX = *nx; shownHasX = true; } }
             const unsigned showId = shownId;
-            if (showId) { card_use(1); card_load(dev, showId); if (card_ready(showId)) { g_cardBare = true; g_cardBareX = shownHasX ? &shownX : nullptr; card_draw(f, k, xL, colL, lTop, lTop, tO, A, false); g_eqsCardNeed = g_cardBottom - by + 4.0f * S; } card_use(0); }
+            if (showId) { card_use(1); card_load(dev, showId); if (card_ready(showId)) { g_cardBare = true; g_cardBareX = shownHasX ? &shownX : nullptr; g_cardDecW = colLmax; card_draw(f, k, xL, colL, lTop, lTop, tO, A, false); g_cardDecW = 0.0f; needC = fmaxf(needC, g_cardNatW); g_eqsCardNeed = g_cardBottom - by + 4.0f * S; } card_use(0); }
             else { fo->begin(dev); fo->draw_lc(dev, xL, snap(lTop + rowH * 1.5f), gtr("Nothing worn.", "Rien de port\xC3\xA9."), tz, with_alpha(cDim, A), sh, k.ow); }
         } else {
             g_eqsCardNeed = 0.0f;
@@ -4640,19 +4976,24 @@ static bool equip_sheet_draw(const Frame& f) {
                 const float y0 = snap(fmaxf(by + H, g_eqsRightBot) - k.bi);
                 const float xw = bx, wW = Wm, xc = dxp, wC = snap(Wd + k.bi);
                 float hW = 0.0f, hC = 0.0f;
-                if (cellId) { card_use(1); card_load(dev, cellId); if (card_ready(cellId)) hW = card_draw_sheet(f, k, xw + cp, wW - 2.0f * cp, y0 + cp, wX, 0.0f) - (y0 + cp); }
-                card_use(0); card_load(dev, rowId); if (card_ready(rowId)) hC = card_draw_sheet(f, k, xc + cp, wC - 2.0f * cp, y0 + cp, cX, 0.0f) - (y0 + cp);
+                g_cmpOk = false;
+                if (cellId) { card_use(1); card_load(dev, cellId); g_cmpRole = 1; if (card_ready(cellId)) hW = card_draw_sheet_icon(f, k, xw + cp, wW - 2.0f * cp, y0 + cp, wX, 0.0f) - (y0 + cp); }
+                g_cmpRole = 2; g_cardDecW = colLmax + 2.0f * pad + k.bi - 2.0f * cp; card_use(0); card_load(dev, rowId); if (card_ready(rowId)) { hC = card_draw_sheet_icon(f, k, xc + cp, wC - 2.0f * cp, y0 + cp, cX, 0.0f) - (y0 + cp); needC = fmaxf(needC, g_cardNatW + 2.0f * cp - k.bi - 2.0f * pad); } g_cardDecW = 0.0f;
+                g_cmpRole = 0;
                 const float hh = snap(fmaxf(fmaxf(hW, hC), tz * 2.0f) + 2.0f * cp);
                 g_frameJoin = 0; draw_themed_box(dev, f.skin, xw, y0, wW, hh, C.muBox, A, S);
                 g_frameJoin = 0; draw_themed_box(dev, f.skin, xc, y0, wC, hh, C.muBox, A, S);
                 {   const float ax = snap(xc + k.bi * 0.5f), ay = snap(y0 + hh * 0.5f), ar = 6.0f * S;   // the chevron, on the seam
                     cs(dev); tri(dev, ax + ar, ay, ax - ar * 0.7f, ay - ar * 1.2f, ax - ar * 0.7f, ay + ar * 1.2f, with_alpha(0xFFFFD23Cu, A)); }
-                if (cellId) { card_use(1); card_load(dev, cellId); if (card_ready(cellId)) card_draw_sheet(f, k, xw + cp, wW - 2.0f * cp, y0 + cp, wX, A); }
+                g_cmpOk = false;
+                if (cellId) { card_use(1); card_load(dev, cellId); g_cmpRole = 1; if (card_ready(cellId)) card_draw_sheet_icon(f, k, xw + cp, wW - 2.0f * cp, y0 + cp, wX, A); }
                 else { fo->begin(dev); fo->draw_lc(dev, xw + cp, snap(y0 + cp + tz), gtr("Nothing worn.", "Rien de port\xC3\xA9."), tz, with_alpha(cDim, A), sh, k.ow); }
-                card_use(0); card_load(dev, rowId); if (card_ready(rowId)) card_draw_sheet(f, k, xc + cp, wC - 2.0f * cp, y0 + cp, cX, A);
+                g_cmpRole = 2; g_cardDecW = colLmax + 2.0f * pad + k.bi - 2.0f * cp; card_use(0); card_load(dev, rowId); if (card_ready(rowId)) card_draw_sheet_icon(f, k, xc + cp, wC - 2.0f * cp, y0 + cp, cX, A); g_cardDecW = 0.0f;
+                g_cmpRole = 0;
             }
         }
     }
+    s_eqsNeedL = needL; s_eqsNeedC = needC;   // next frame's right panel width
     return true;
 }
 
@@ -4714,6 +5055,9 @@ void equipment_draw(const Frame& f) {
     if (!last.setMode) menu_cut(eqKey, 0, k.bi, snap(gy + gridW + 4.0f * S) - by, bw - 2.0f * k.bi, bh - k.bi - (snap(gy + gridW + 4.0f * S) - by), 6.0f * S);
     int curCell = -1;
     for (int c = 0; c < 16; ++c) if (ENTRY_OF[SLOT_AT[c]] == last.cursor) curCell = c;
+    // WHO HAS THE HAND : the list (the client's inventor, or the item compare it opened) or the grid. Only that side is
+    // lit gold ; the grid's entered slot keeps a faint stroke as context while the list has it.
+    const bool listHandC = last.lfocused || last.compare;
     // the cells : a dark well, the item's icon (or the slot's name), the hand's cell in the party glass
     const MouseState* ms = f.mouse; int mcell = -1;
     for (int c = 0; c < 16; ++c) {
@@ -4722,12 +5066,12 @@ void equipment_draw(const Frame& f) {
             rrect(dev, cx, cy, cell, cell, 5.0f * S, with_alpha(0x70101826u, A), with_alpha(0x70080C14u, A));
             rrect_stroke(dev, cx, cy, cell, cell, 5.0f * S, with_alpha(0x30C8D6EAu, A), 1.0f);
         }
-        if (c == curCell) {
+        if (c == curCell && !listHandC) {
             rrect_clip_begin(dev, cx, cy, cell, cell, 5.0f * S);
             party_selframe(dev, cx, cy, cell, cell, f.t, A, 0);
             rrect_clip_end(dev);
             rrect_stroke(dev, cx, cy, cell, cell, 5.0f * S, with_alpha(0xD8FFDA8Au, A), 1.5f * S);
-        }
+        } else if (c == curCell) rrect_stroke(dev, cx, cy, cell, cell, 5.0f * S, with_alpha(0x70FFDA8Au, A), 1.0f);
         const unsigned id = lastS.id[SLOT_AT[c]];
         if (id) {
             const u32 tex = list_icon(f, 3, id);
@@ -4850,7 +5194,7 @@ void equipment_draw(const Frame& f) {
                 if (lastS.lrow[i].header) rrect(dev, Lx, snap(y + rowH - 2.0f * S), Wx, 1.0f, 0.0f, with_alpha(0x40FFDA8Au, LA), with_alpha(0x40FFDA8Au, LA));
                 else if (((i + last.ltop) & 1) == 0) rrect(dev, Lx, y, Wx, rowH, 3.0f * S, with_alpha(0x18FFFFFFu, LA), with_alpha(0x10FFFFFFu, LA));
             }
-            const int cr = last.lcursor >= last.ltop && last.lcursor < last.ltop + nRows ? last.lcursor - last.ltop : -1;
+            const int cr = listHandC && last.lcursor >= last.ltop && last.lcursor < last.ltop + nRows ? last.lcursor - last.ltop : -1;   // only while the list has the hand
             if (cr >= 0) {
                 const float targetY = ry + (float)cr * rowH;
                 if (g_elB.curY < 0.0f) g_elB.curY = targetY;
@@ -5765,8 +6109,14 @@ void items_draw(const Frame& f) {
             const unsigned b = items_box_draw(f, k, g_binB, BL, "bank", bx, snap(by + (1.0f - tB) * 4.0f * S), bw, bh, g_binB.vis * tB * A, dt, g_hit[11]);
             if (last.binFocused) iid = b;
         }
-        const int cr = last.binCursor - last.binTop;
-        qX = bx; qY = snap(by + bh + gap); qW = bw; qid = cr >= 0 && cr < last.binVis ? last.binRow[cr].itemId : 0;
+        // the Quantity box's item : the list that HAD THE HAND before the quantity box took it (it holds the focus now, so
+        // neither list is focused). It was always the bin's cursor -- a tester stored Sparkling Stone from the inventory
+        // and the box named the bin's row, Voodoo Schaller (2026-11-28).
+        static bool qFromInv = false;
+        if (last.focused) qFromInv = true; else if (last.binFocused) qFromInv = false;
+        const int cr = qFromInv ? last.itCursor - last.itTop : last.binCursor - last.binTop;
+        const NativeItemRow* qRows = qFromInv ? last.itRow : last.binRow; const int qVis = qFromInv ? last.itVis : last.binVis;
+        qX = bx; qY = snap(by + bh + gap); qW = bw; qid = cr >= 0 && cr < qVis ? qRows[cr].itemId : 0;
         hintX = bx; hintY = snap(by + bh + 9.0f * S);
         lx = snap(bx + bw + gap); ly = by;
     } else { g_binB.vis = 0.0f; g_binB.wasOpen = false; }
@@ -9775,7 +10125,7 @@ namespace { Block g_cgB, g_hpgB; unsigned g_cgMs = 0; }
 void gauges_draw(const Frame& f) {
     const UiConfig& C = ui_config();
     const NativeGauges& G0 = native_gauges();
-    if (!(C.nuHide & NU_PARTY) || !f.font || f.screenH <= 0.0f || f.screenW <= 0.0f) { g_cgB.vis = g_hpgB.vis = 0.0f; return; }
+    if (!C.partyShow || !f.font || f.screenH <= 0.0f || f.screenW <= 0.0f) { g_cgB.vis = g_hpgB.vis = 0.0f; return; }
     const unsigned now = GetTickCount();
     float dt = g_cgMs ? (float)(now - g_cgMs) / 1000.0f : 0.0f; g_cgMs = now; if (dt > 0.1f) dt = 0.1f;
     static NativeGauges last; if (G0.cast || G0.gauge) last = G0;

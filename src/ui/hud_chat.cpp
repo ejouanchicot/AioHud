@@ -312,7 +312,7 @@ static ChatLine g_sample[2][8]; static int g_sampleN[2] = { 0, 0 };
 static void sample_add(int box, int chan, const char* s, unsigned short hhmm, const char* hl = 0, unsigned char hlCol = 0) {
     if (g_sampleN[box] >= 8) return;
     ChatLine& L = g_sample[box][g_sampleN[box]++];
-    memset(&L, 0, sizeof(L)); L.seq = (unsigned)g_sampleN[box]; L.chan = (unsigned char)chan; L.hhmm = hhmm;
+    memset(&L, 0, sizeof(L)); L.seq = (unsigned)g_sampleN[box]; L.chan = (unsigned char)chan; L.hhmm = hhmm; L.ss = (unsigned char)((g_sampleN[box] * 17 + 5) % 60);   // the preview's seconds
     int n = 0; for (; s[n] && n < CHAT_TEXT - 1; ++n) L.text[n] = s[n]; L.text[n] = 0; L.len = (unsigned char)n;
     chat_parse_speaker(L);                                                   // the same badge + name as a live line
     if (hl) {   // one highlighted run, in a fixed sample colour
@@ -900,7 +900,7 @@ void chat_box_draw(const Frame& f, int box, bool preview, bool interactive, floa
         int tb = C.chTab[box]; if (tb < 0 || tb >= TAB_N[box]) tb = 0;
         const ChatTab& TP = tab_def(box, tb);
         const char* meP = (f.game && f.game->me.name[0]) ? f.game->me.name : "";
-        const float stampP = C.chStamp[box] ? fo->measure("00:00", tz * 0.86f) + 9.0f * S : 0.0f;
+        const float stampP = C.chStamp[box] ? fo->measure(C.chStamp[box] == 2 ? "00:00:00" : "00:00", tz * 0.86f) + 9.0f * S : 0.0f;
         const float availP = (float)C.chW[box] * S - 2.0f * pad - 2.0f * S - stampP;
         const int cap = (int)(bodyMax / rowH + 0.999f);
         int have = 0, fresh = 0; bool aged = false; short sa[24], sb[24];
@@ -1198,7 +1198,7 @@ void chat_box_draw(const Frame& f, int box, bool preview, bool interactive, floa
     adv_bold(tz);                                                         // ... and the bold auto-translate words by its bold twin
     const float* adv = st.adv;
     char stampFmt[12] = "00:00";
-    const float stampW = C.chStamp[box] ? fo->measure("00:00", tz * 0.86f) + 9.0f * S : 0.0f;
+    const float stampW = C.chStamp[box] ? fo->measure(C.chStamp[box] == 2 ? "00:00:00" : "00:00", tz * 0.86f) + 9.0f * S : 0.0f;
     const float avail = boxW - 2.0f * pad - 2.0f * S - stampW;            // wrapped rows align under the text, after the stamp
     const ChatTab& T = fullOn ? fullT : tab_def(box, tab);                   // unfolded : the game's tab filters it
     const int tabKey = fullOn ? 100 + FL.tab : tab;
@@ -1331,7 +1331,9 @@ void chat_box_draw(const Frame& f, int box, bool preview, bool interactive, floa
                                          : (L.modeArgb ? (L.modeArgb | 0xFF000000u) : CHAN_COL[L.chan < CH_COUNT ? L.chan : CH_OTHER]));
         const u32 stroke = with_alpha(0xE0000000u, a);
         if (C.chStamp[box] && R.first) {
-            _snprintf(stampFmt, sizeof(stampFmt), "%02u:%02u", L.hhmm / 100, L.hhmm % 100); stampFmt[sizeof(stampFmt) - 1] = 0;
+            if (C.chStamp[box] == 2 && L.ss < 60) _snprintf(stampFmt, sizeof(stampFmt), "%02u:%02u:%02u", L.hhmm / 100, L.hhmm % 100, (unsigned)L.ss);
+            else _snprintf(stampFmt, sizeof(stampFmt), "%02u:%02u", L.hhmm / 100, L.hhmm % 100);   // the backlog : no seconds known
+            stampFmt[sizeof(stampFmt) - 1] = 0;
             fo->draw(dev, x0, cy - sOff, stampFmt, tz * 0.86f, with_alpha(0xFF5F6B7Eu, a), stroke, tow * 0.8f);
         }
         float x = x0 + stampW;

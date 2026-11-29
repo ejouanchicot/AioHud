@@ -103,7 +103,7 @@ void test_chat() {
     SECTION("chat : text thread -> ring -> drain -> history, one history line per decoded line, in order");
     {   const int n0 = chat_count(); const unsigned s0 = chat_newest_seq();
         chat_seed_end(false);                          // no client backlog here : release the live lines
-        chat_queue("(PlayerName1) Ready.", 13);
+        chat_queue("(PlayerName) Ready.", 13);          // a real name : letters only (no digit -- see the addon case below)
         chat_queue("Line A.\x07Line B.", 150);
         chat_queue("\x07", 121);                       // nothing printable : no history line
         chat_drain();
@@ -112,9 +112,23 @@ void test_chat() {
         const ChatLine* a = chat_line(chat_count() - 3); const ChatLine* b = chat_line(chat_count() - 2); const ChatLine* c = chat_line(chat_count() - 1);
         CHECK(a && b && c);
         if (a && b && c) {
-            CHECK_STR(a->text, "(PlayerName1) Ready."); CHECK_EQ(a->chan, CH_PARTY); CHECK_EQ(a->cont, 0);
+            CHECK_STR(a->text, "(PlayerName) Ready."); CHECK_EQ(a->chan, CH_PARTY); CHECK_EQ(a->cont, 0);
             CHECK_STR(b->text, "Line A."); CHECK_EQ(b->chan, CH_NPC); CHECK_EQ(b->cont, 0);
             CHECK_STR(c->text, "Line B."); CHECK_EQ(c->cont, 1);
         }
+        // An addon's add_to_chat in a TALK mode is not a player talking (a tester's log 2026-11-28 : GearSwap in Say's
+        // mode, PriceChecker in Assist's) : no character-name speaker -> System. Real talk keeps its channel.
+        const int n1 = chat_count();
+        chat_queue("[RDM/DRK] [Invisible]", 1);
+        chat_queue("[Watchdog] Cast time : 3.00s, Age : 3.34s", 1);          // " : " but "[Watchdog] Cast time" is no name
+        chat_queue("PriceChecker: Opening Sparkling Stone (1470).", 220);
+        chat_queue("PlayerName : Hello.", 1);
+        chat_queue("{PlayerName} Need help?", 220);
+        chat_queue("PlayerName>> psst", 12);
+        chat_drain();
+        CHECK_EQ(chat_count(), n1 + 6);
+        const int CH[6] = { CH_SYSTEM, CH_SYSTEM, CH_SYSTEM, CH_SAY, CH_ASSIST, CH_TELL };
+        for (int i = 0; i < 6; ++i) { const ChatLine* h = chat_line(n1 + i); CHECK(h != 0); if (h) CHECK_EQ(h->chan, CH[i]); }
+        { const ChatLine* h = chat_line(n1 + 3); if (h) CHECK_STR(h->chSpeaker, "PlayerName"); }
     }
 }

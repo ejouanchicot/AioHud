@@ -103,6 +103,7 @@ const char* const ACT_SUB_W[] = { "magselec", "abiselec", "chatctrl", 0 };
 const char* const ACT_LIST_W[] = { "magic", "ability", "mount", 0 };                   // the lists AioHUD redraws (NU_ACT)   // the action menu's submenus AioHUD redraws (NU_ACT)
 const char* const NPC_W[]   = { "rem4line", "rem4li2", "query", 0 };
 bool g_profDataOk = false;   // the Profile's data reads (read_profile_mem) : AioHUD may draw it, so park the client's
+bool g_jobsOurs = false;     // Job / Master Levels read -> AioHUD draws them : desired_offset parks their records
 bool g_persDataOk = false;   // the stat panels' data reads (read_persona_mem) : same rule for `persona` / `level`
 bool g_skillsOkRule = false; // the skill array reads : same rule for `btlskill` / `mgcskill` (mirrors g_skillsOk)
 extern bool g_eqRule;
@@ -243,6 +244,10 @@ void desired_offset(const char* n, short ox, short oy, unsigned char anc, int hi
       if ((hide & NU_MAIN) && mapUp && in_list(n, RG_BORN)) { dy = HIDE_DY; return; } }
     // Status's stat panels : the same (born parked, only while their data reads)
     if ((hide & NU_MAIN)  && g_persDataOk && (!strcmp(n, "persona") || !strcmp(n, "level"))) { dy = HIDE_DY; return; }
+    // Job / Master Levels : born parked too. The client re-places masterle by code EVERY frame (move-to) : a park after
+    // the fact was undone at once, the client's list showing between Status and AioHUD's panel (a tester 2026-11-28 ;
+    // re-seen at UI scale 1.0, 2026-11-29 : 20 parks in a row, each read back on screen). The record's offset follows it.
+    if ((hide & NU_MAIN)  && g_jobsOurs && (!strcmp(n, "joblevel") || !strcmp(n, "masterle"))) { dy = HIDE_DY; return; }
     if ((hide & NU_MAIN)  && g_jpRule && !strcmp(n, "levmeri2")) { dy = HIDE_DY; return; }
     if ((hide & NU_MAIN)  && g_faithRule && !strcmp(n, "fp_info")) { dy = HIDE_DY; return; }
     if ((hide & NU_MAIN)  && g_mcatRule && !strcmp(n, "meritinf")) { dy = HIDE_DY; return; }
@@ -347,7 +352,7 @@ NativeTrade g_trade; bool g_trFail = false;                                     
 NativeDialog g_dlg; bool g_dlgFail = false; u32 g_dlgObj = 0;                           // the Yes / No confirms (+ the open one's window, the driver)
 NativeProfile g_prof;
 NativePanel g_persona, g_levelW; PersonaMem g_persData;
-NativePanel g_jobW, g_mlW; NativeJobs g_jobs; bool g_jobsOurs = false;   // Status -> Job / Master Levels
+NativePanel g_jobW, g_mlW; NativeJobs g_jobs;   // (g_jobsOurs : above, desired_offset reads it)   // Status -> Job / Master Levels
 NativePanel g_btlW, g_mgcW; NativeSkills g_skills; bool g_skillsOk = false;   // Status -> Combat / Magic Skills
 NativePanel g_utW; NativeUnity g_unity; bool g_unityOk = false;
 ItemExtra g_iix[2];                                                                   // iteminfo / itemxinf : their page 2
@@ -1212,6 +1217,11 @@ void item_extra_poll(u32 mgr) {
         item_text_detail::decode(l, sizeof(l), X.line, sizeof(X.line));
         item_text_detail::decode(v, sizeof(v), X.ilvl, sizeof(X.ilvl));
         X.id = (unsigned)(unsigned short)id;
+        // THE PAGE IT SHOWS (2026-11-29, measured : numpad - cycled the Nyame mail's card 0 -> 1 -> 2 -> 0 ; handler +0x36C
+        // the lines shown, 12 / 11 / 7) : the low byte of +0x380. Unreadable or out of range : the first page
+        {   unsigned char pg = 0; X.page = rd8(h + 0x380, pg) && pg < 8 ? (int)pg : 0;
+            static int lastPg[2] = { -1, -1 }, saidP = 0;
+            if (X.page != lastPg[c] && saidP < 30) { ++saidP; lastPg[c] = X.page; windower::debug::log("NATIVEUI %s page %d (item %u)", W[c], X.page, (unsigned)(unsigned short)id); } }
         static unsigned lastId[2] = { 0, 0 }; static int said = 0;
         if (X.id != lastId[c] && said < 30) { ++said; lastId[c] = X.id;
             char a60[64]; lstrcpynA(a60, X.aug, sizeof(a60)); for (char* p = a60; *p; ++p) if (*p == '\n') *p = '|';
@@ -2510,7 +2520,7 @@ void main_poll(bool on) {
             if ((g_btlW.open || g_mgcW.open || g_trdW.open) && saidK < 3) { ++saidK; windower::debug::log("NATIVEUI skills panel : %s (sword %04X evasion %04X divine %04X)", g_skillsOk ? "read -- AioHUD draws it" : "data unreadable -- the client's own stays", g_skills.v[3], g_skills.v[29], g_skills.v[32]); }
             const bool inStatus = g_mainSub.open && !strcmp(g_mainSub.name, "statcom2");
             NativeJobs J; memset(&J, 0, sizeof(J));
-            if ((g_jobW.open || g_mlW.open) && inStatus) jobs_read(J);
+            if (inStatus) jobs_read(J);   // in Status, BEFORE a panel opens (as the skills) : the record rule is up when the client creates it
             g_jobs = J; g_jobsOurs = inStatus && J.ok;
             static int saidJ = 0;
             if ((g_jobW.open || g_mlW.open) && saidJ < 3) { ++saidJ; windower::debug::log("NATIVEUI job levels panel : %s (status %d, main %d sub %d, mastered %08X)", g_jobsOurs ? "read -- AioHUD draws it" : "the client's own", (int)inStatus, J.mjob, J.sjob, J.mastered); }
@@ -6375,6 +6385,8 @@ bool native_fep_step(int d) {
     return obj && menu_event(obj, d > 0 ? 1 : 2);
 }
 
+static int g_uiW = 0, g_uiH = 0;   // the client's UI screen (manager+0x80), 0 = not read yet
+bool native_ui_size(int& w, int& h) { w = g_uiW; h = g_uiH; return g_uiW > 0 && g_uiH > 0; }
 void native_ui_tick(bool inWorld) {
     const UiConfig& c = ui_config();
     g_full.open = false; g_full.logFocus = -1;             // read again below this frame, or not open (never stale)
@@ -6399,6 +6411,10 @@ void native_ui_tick(bool inWorld) {
         return;
     }
     if (!resolve()) { g_mainM.open = false; g_mainSub.open = false; g_mainSort.open = false; g_mainNative = false; g_act.open = false; g_sub.open = false; g_list.open = false; g_npc.talk = false; g_npc.query = false; g_fep.open = false; g_tb.ok = false; g_mc.ok = false; g_mc.open = 0; g_net.ok = false; g_trade.open = false; g_dlg.open = false; return; }        // (resolve() runs the crash recovery once, when it succeeds)
+    {   u32 wh = 0; const u32 mg = manager();   // the UI screen, once a tick (the menus' text follows its scale)
+        if (mg && safe_read(mg + 0x80, &wh)) { const int uw = (short)(wh & 0xFFFF), uh = (short)(wh >> 16);
+            if (uw >= 320 && uh >= 240 && uw <= 8000 && uh <= 8000 && (uw != g_uiW || uh != g_uiH)) {
+                g_uiW = uw; g_uiH = uh; windower::debug::log("NATIVEUI UI screen %dx%d (the menus' text follows its scale)", uw, uh); } } }
     if (inWorld) fulllog_read(manager()); else g_full.open = false;   // the expanded log : AioHUD's Discussion box unfolds
     act_poll(wanted && (c.nuHide & NU_ACT));
     main_poll(wanted && (c.nuHide & NU_MAIN));
@@ -6453,7 +6469,7 @@ void native_ui_tick(bool inWorld) {
     if (wanted && (c.nuHide & NU_NPC)) ensure_text_capture();     // the unnamed lists' rows (hk_txcore & co)
     gen_poll(wanted && (c.nuHide & NU_NPC), manager(), eff_hide(c));   // the generic engine : the census, the plain menus
     rgb_poll(wanted && (c.nuHide & NU_NPC), manager());                  // Font Colors' RGB editor
-    gauges_poll(wanted && (c.nuHide & NU_PARTY), manager());             // the cast / HP-MP-TP gauges (redrawn)
+    gauges_poll(wanted && (eff_hide(c) & NU_PARTY), manager());        // the cast / HP-MP-TP gauges (redrawn) ; eff_hide : NU_PARTY FOLLOWS partyShow since 1.1.4, the stored bit is stale
     if (wanted) sig_resolve();                                           // the item a card asked about : its maker (any bag)
     if (wanted) { const int lg = native_client_lang(); if (lg >= 0) menu_dat_load(lg); }   // the menus' image labels (the client's DAT)
     if (wanted && (c.nuHide & NU_NPC)) { static int gLog[GEN_MENUS] = { 0 }, glLog = 0; for (int i = 0; i < g_gen.n; ++i) park_named(manager(), g_gen.m[i].name, gLog[i], "generic -> a menu");
@@ -6526,7 +6542,7 @@ void native_ui_tick(bool inWorld) {
     // its own -- partywin at each member who joins (y 1176 -> 1156 -> 1136 ...), shown up to a second before the walk
     // put it back (2026-11-17, "quand quelqu'un pop dans la party ca la fait pop une seconde"). heal_hud only acts on a
     // window shown where it should be hidden (or the reverse) : on a quiet frame it is one walk of the open list.
-    if (wanted && g_anyApplied && (c.nuHide & (NU_PARTY | NU_ALLY | NU_CHAT | NU_HELP | NU_COST | NU_NET | NU_BUFF))) heal_hud(manager());
+    if (wanted && g_anyApplied && (eff_hide(c) & (NU_PARTY | NU_ALLY | NU_CHAT | NU_HELP | NU_COST | NU_NET | NU_BUFF))) heal_hud(manager());   // eff_hide : party / alliance follow their boxes (the stored bits are stale since 1.1.4)
     if (wanted && (c.nuHide & NU_ACT)) inv_park(manager());          // the Items list : the client's own window out of the way
     if (wanted && (c.nuHide & NU_MAIN)) yn_park(manager());          // Auto-sort's Yes / No (from the spell list's sort options)
     if (wanted && (eff_hide(c) & (NU_ACT | NU_NPC | NU_MAIN))) rescue_children(manager(), eff_hide(c));

@@ -58,6 +58,14 @@ int chat_classify(int m) {
     return CH_SYSTEM;
 }
 bool chat_is_battle(int chan) { return chan == CH_BATTLE; }
+static bool chat_is_char_name(const char* s) {   // FFXI character names : ASCII letters only, 3 to 15 of them
+    int n = 0; for (; s[n]; ++n) if (!((s[n] >= 'A' && s[n] <= 'Z') || (s[n] >= 'a' && s[n] <= 'z'))) return false;
+    return n >= 3 && n <= 15;
+}
+static bool chat_is_talk(int chan) {
+    switch (chan) { case CH_SAY: case CH_SHOUT: case CH_YELL: case CH_TELL: case CH_PARTY: case CH_LS1: case CH_LS2:
+                    case CH_UNITY: case CH_ASSIST: return true; default: return false; }
+}
 
 // ---------------- auto-translate phrases (Windower res/auto_translates.lua) ----------------
 // Loaded on first need, from the Windower install the player runs (always current, nothing baked into the DLL) :
@@ -478,22 +486,26 @@ static void append_raw(const char* raw, int mode, int hhmm, unsigned ago) {
         }
     }
     if (nl <= 0) return;
+    int sec = -1;                                        // the line's seconds, when known
     {   // a timestamp addon already put "[hh:mm:ss] " / "[hh:mm] " in front : the boxes have their own stamp
         const char* t0 = dt[0]; int cut = 0;
         if (t0[0] == '[' && t0[1] >= '0' && t0[1] <= '9' && t0[2] >= '0' && t0[2] <= '9' && t0[3] == ':' && t0[4] >= '0' && t0[4] <= '9' && t0[5] >= '0' && t0[5] <= '9') {
             if (t0[6] == ']' && t0[7] == ' ') cut = 8;
-            else if (t0[6] == ':' && t0[7] >= '0' && t0[7] <= '9' && t0[8] >= '0' && t0[8] <= '9' && t0[9] == ']' && t0[10] == ' ') cut = 11;
+            else if (t0[6] == ':' && t0[7] >= '0' && t0[7] <= '9' && t0[8] >= '0' && t0[8] <= '9' && t0[9] == ']' && t0[10] == ' ') {
+                cut = 11;
+                if (hhmm >= 0) sec = (t0[7] - '0') * 10 + (t0[8] - '0');   // a backlog line : the addon's seconds are its own
+            }
         }
         if (cut && dl[0] > cut) { memmove(dt[0], dt[0] + cut, dl[0] - cut + 1); memmove(dc[0], dc[0] + cut, (dl[0] - cut) * sizeof(dc[0][0])); dl[0] -= cut; }
     }
     SYSTEMTIME st; GetLocalTime(&st);
-    if (hhmm < 0) hhmm = st.wHour * 100 + st.wMinute;
-    const int chan = chat_classify(mode);
+    if (hhmm < 0) { hhmm = st.wHour * 100 + st.wMinute; sec = st.wSecond; }   // live : now, to the second
+    int chan = chat_classify(mode);   // may become CH_SYSTEM below : an addon's line in a talk mode (no speaker)
     if (g_modeCount[mode]++ == 0) { int k = 0; for (; k < 71 && dt[0][k]; ++k) g_modeSample[mode][k] = dt[0][k]; g_modeSample[mode][k] = 0; }
     for (int L = 0; L < nl; ++L) {
         ChatLine& h = g_hist[g_histHead];
         h.seq = ++g_seq; h.mode = (unsigned short)mode; h.chan = (unsigned char)chan; h.cont = L > 0 ? 1 : 0;
-        h.hhmm = (unsigned short)hhmm;
+        h.hhmm = (unsigned short)hhmm; h.ss = sec >= 0 && sec < 60 ? (unsigned char)sec : 0xFF;
         h.arrivedTick = GetTickCount() - ago;
         h.chSpeaker[0] = 0; h.chBodyAt = 0; h.chLsIdx = 0; h.chTellOut = 0;
         int len = dl[L]; if (len < 0) len = 0; if (len > CHAT_TEXT - 1) len = CHAT_TEXT - 1;
@@ -512,7 +524,14 @@ static void append_raw(const char* raw, int mode, int hhmm, unsigned ago) {
         for (int k = nc; k < 8; ++k) h.pal[k] = 0;
         h.atIdx = 0; for (int f = 0; f < nc; ++f) if (codes[f] == CHAT_AT_TEXT) h.atIdx = (unsigned char)(f + 1);
         h.modeArgb = chat_game_color((unsigned short)(0x200 | (mode & 0xFF)));   // every mode (2026-11-28) : talk lines too, for Chat > Text > "the game's colours"
-        if (L == 0) chat_parse_speaker(h);                // the speaker sits on the message's FIRST line only
+        if (L == 0) {
+            chat_parse_speaker(h);                        // the speaker sits on the message's FIRST line only
+            // A talk channel with NO speaker is not a player talking : it is an addon's add_to_chat, which picks a mode
+            // for its COLOUR (GearSwap in Say's, PriceChecker in Assist's -- a tester's log 2026-11-28). The server's
+            // own talk lines always carry one ("Name : ", "(Name)", "<Name>", "Name>>", "{Name}") -> System instead.
+            // A character name is letters only, 3..15 ("[Watchdog] Cast time : 3.00s" parses a 'speaker' otherwise).
+            if (chat_is_talk(chan) && !chat_is_char_name(h.chSpeaker)) { chan = CH_SYSTEM; h.chan = (unsigned char)chan; h.chSpeaker[0] = 0; h.chBodyAt = 0; }
+        }
         else { const ChatLine& h0 = g_hist[(g_histHead - L + CHAT_HIST) & (CHAT_HIST - 1)];   // ...and its continuations carry it
                memcpy(h.chSpeaker, h0.chSpeaker, sizeof(h.chSpeaker)); h.chTellOut = h0.chTellOut; }   // (drawn on the first line only : !cont)
         g_histHead = (g_histHead + 1) & (CHAT_HIST - 1);

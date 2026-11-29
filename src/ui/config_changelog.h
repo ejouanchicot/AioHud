@@ -686,6 +686,29 @@ static const ChangeLine CL_88[] = {
       "*Les alertes OUT rouges gardent le nom de qui a perdu le buff.* Quand plusieurs personnes perdaient un buff que tu leur avais lanc\xC3\xA9 un par un -- Haste, Phalanx, Regen -- les alertes se repliaient en une seule ligne \"(AoE N)\" sans nom. Seul un vrai sort de zone (une chanson, Protectra, un sort sous Accession) se regroupe maintenant ; tout le reste garde une alerte par personne.", CK_FIXED, "Timers", "Timers" },
 };
 
+static const ChangeLine CL_116[] = {
+    { "*The HP / MP / TP and Casting Time gauges show again* at the top left : an old hidden setting could keep them away for good.",
+      "*Les barres HP / MP / TP et Casting Time s'affichent de nouveau* en haut \xC3\xA0 gauche : un ancien r\xC3\xA9glage cach\xC3\xA9 pouvait les bloquer pour de bon.", CK_FIXED, "Game UI", "Interface du jeu" },
+    { "*Status and its panels no longer overlap* : Profile, Job and Master Levels, Skills, Crafts, Equipment and Alter Ego Points sit beside each other, tops aligned, at any Windower interface scale.",
+      "*Statut et ses panneaux ne se chevauchent plus* : Profil, Niveaux de job et Master Levels, Skills, Artisanat, \xC3\x89quipement et Alter Ego Points se placent c\xC3\xB4te \xC3\xA0 c\xC3\xB4te, align\xC3\xA9s en haut, quelle que soit l'\xC3\xA9""chelle d'interface de Windower.", CK_FIXED, "Game UI", "Interface du jeu" },
+    { "*The game's own Master Levels window no longer shows behind AioHUD's.*",
+      "*La fen\xC3\xAAtre Master Levels du jeu ne s'affiche plus derri\xC3\xA8re celle d'AioHUD.*", CK_FIXED, "Game UI", "Interface du jeu" },
+    { "*Status at the menus' text size* (it shrank to fit the game's window), its STR to CHR numbers aligned ; the HP / MP maximums in their gauge's colour.",
+      "*Statut \xC3\xA0 la taille de texte des menus* (il r\xC3\xA9tr\xC3\xA9""cissait pour tenir dans la fen\xC3\xAAtre du jeu), ses chiffres STR \xC3\xA0 CHR align\xC3\xA9s ; le maximum des HP / MP \xC3\xA0 la couleur de sa barre.", CK_FIXED, "Game UI", "Interface du jeu" },
+    { "*Equipment : the gold follows your selection* -- the slot or the list row that has the hand ; Storage Options no longer looks active all the time.",
+      "*\xC3\x89quipement : le dor\xC3\xA9 suit ta s\xC3\xA9lection* -- l'emplacement ou la ligne de la liste qui a la main ; Storage Options n'a plus l'air actif en permanence.", CK_FIXED, "Game UI", "Interface du jeu" },
+    { "*The Quantity box names the right item* when moving a stack from your inventory into a Mog Wardrobe or another bag.",
+      "*Le panneau Quantit\xC3\xA9 affiche le bon objet* quand tu ranges une pile de ton inventaire vers une Mog Wardrobe ou un autre sac.", CK_FIXED, "Game UI", "Interface du jeu" },
+    { "*An addon's messages* (GearSwap, PriceChecker...) are no longer filed under Say or Assist : they go to System.",
+      "*Les messages d'un addon* (GearSwap, PriceChecker...) ne sont plus class\xC3\xA9s dans Dire ou Assist : ils vont dans Syst\xC3\xA8me.", CK_FIXED, "Chat", "Chat" },
+    { "*Item cards, reworked* : the item's icon, a clearer header, the base stats (DEF, DMG, Delay) first, and in green / red what a piece gains or loses against the one you wear. Game UI > Item cards : AioHUD's layout or the game's, one or two pages (or the game's own), one or two columns, the icon, the comparison.",
+      "*Fiches d'objet retravaill\xC3\xA9""es* : l'ic\xC3\xB4ne de l'objet, un en-t\xC3\xAAte plus lisible, les stats de base (DEF, DMG, Delay) en t\xC3\xAAte, et en vert / rouge ce qu'une pi\xC3\xA8""ce gagne ou perd face \xC3\xA0 celle que tu portes. Interface du jeu > Fiches d'objet : disposition AioHUD ou du jeu, une ou deux pages (ou celles du jeu), une ou deux colonnes, l'ic\xC3\xB4ne, la comparaison.", CK_NEW, "Game UI", "Interface du jeu" },
+    { "*Time stamps with seconds* : Chat > Content > Time stamps > hh:mm:ss.",
+      "*L'horodatage avec les secondes* : Chat > Contenu > Horodatage > hh:mm:ss.", CK_NEW, "Chat", "Chat" },
+    { "*Menu size in the simple settings* (Game UI), and the menus' text now follows Windower's interface scale.",
+      "*La taille des menus dans les r\xC3\xA9glages simples* (Interface du jeu), et le texte des menus suit maintenant l'\xC3\xA9""chelle d'interface de Windower.", CK_IMPROVED, "Game UI", "Interface du jeu" },
+};
+
 static const ChangeLine CL_115[] = {
     { "*Timers follow the game's own clock again* : since a game update they had fallen back on the PC's clock (a 2-3 s gap was possible). AioHUD now finds the game's clock by itself, at every version of the game.",
       "*Les timers suivent de nouveau l'horloge du jeu* : depuis une mise \xC3\xA0 jour du jeu, ils \xC3\xA9taient retomb\xC3\xA9s sur l'horloge du PC (jusqu'\xC3\xA0 2-3 s d'\xC3\xA9""cart). AioHUD retrouve maintenant l'horloge du jeu tout seul, \xC3\xA0 chaque version du jeu.", CK_FIXED, "Timers", "Timers" },
@@ -1055,6 +1078,7 @@ static const ChangeLine CL_90[] = {
 };
 
 static const Release RELEASES[] = {
+    { "1.1.6", CL_116, (int)(sizeof(CL_116) / sizeof(CL_116[0])), "2026-11-29" },
     { "1.1.5", CL_115, (int)(sizeof(CL_115) / sizeof(CL_115[0])), "2026-11-28" },
     { "1.1.4", CL_114, (int)(sizeof(CL_114) / sizeof(CL_114[0])), "2026-11-28" },
     { "1.1.3", CL_113, (int)(sizeof(CL_113) / sizeof(CL_113[0])), "2026-11-28" },

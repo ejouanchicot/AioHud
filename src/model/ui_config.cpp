@@ -288,6 +288,9 @@ static bool save_config_to(const char* path) {
     fprintf(f, "menuscale=%.2f\n", c.muScale);     // Game UI : the redrawn menus' size
     fprintf(f, "menugrow=%d\n", c.muGrow);         // Game UI : a taller submenu grows up (0) or down (1)
     fprintf(f, "mainmenupos=%d\n", c.muMainPos);   // Game UI : the main menu at the game's place (0) or top left (1)
+    fprintf(f, "cardicon=%d\n", c.cardIcon);       // Game UI : the item cards' icon (1 shown, 0 none)
+    fprintf(f, "cardopt=%d,%d,%d,%d\n", c.cardOrder, c.cardPages, c.cardCols, c.cardHeader);   // Game UI : the item cards : order, pages, columns, header
+    fprintf(f, "carddelta=%d\n", c.cardDelta);     // Game UI : the item cards' deltas against the worn piece (1 shown)
     fprintf(f, "eqstyle=%d\n", c.eqStyle);         // Game UI : the Equipment screen (1 the sheet, 0 classic)
     fprintf(f, "menufont=%d\n", c.muFont);         // Game UI : the redrawn menus' font (0 the interface's)
     fprintf(f, "menulang=%d\n", c.muLang);         // Game UI : the redrawn menus' language (0 the game's, 1 EN, 2 FR)
@@ -528,6 +531,12 @@ static bool parse_chat_line(const char* line, UiConfig& c) {
     if (!strncmp(line, "edlock=", 7)) { c.edLock = atoi(line + 7); return true; }
     if (!strncmp(line, "updseen=", 8)) { lstrcpynA(c.updSeen, line + 8, (int)sizeof(c.updSeen)); for (char* q = c.updSeen; *q; ++q) if (*q == '\r' || *q == '\n') *q = 0; return true; }
     if (!strncmp(line, "plates=", 7)) { int a = 0, b = 0; float x = 1.0f, y = 1.0f, z = 1.0f, g = 1.0f, sy = 1.0f, sx = 1.0f; int st = 0; if (sscanf(line + 7, "%d,%d,%f,%f,%f,%f,%f,%f,%d", &a, &b, &x, &y, &z, &g, &sy, &sx, &st) >= 1) { c.plShow = a ? 1 : 0; c.plFont = b; c.plSize = x; c.plIcon = y; c.plStar = z; c.plGap = g; c.plStarY = sy; c.plStarX = sx; c.plStyle = st; } return true; }   // clamped by config_rules
+    if (!strncmp(line, "cardicon=", 9)) { c.cardIcon = atoi(line + 9) == 0 ? 0 : 1; return true; }
+    if (!strncmp(line, "cardopt=", 8)) { int o = 0, p = 0, k = 2, h = 0; sscanf(line + 8, "%d,%d,%d,%d", &o, &p, &k, &h);
+        c.cardOrder = o == 1 ? 1 : 0; c.cardPages = p >= 0 && p <= 2 ? p : 0; c.cardCols = k == 1 ? 1 : 2; c.cardHeader = h == 1 ? 1 : 0; return true; }
+    if (!strncmp(line, "cardlayout=", 11)) { const int v = atoi(line + 11);   // the 2026-11-29 test's single choice (read once)
+        if (v == 1) { c.cardOrder = 1; c.cardPages = 2; } else if (v == 2) { c.cardHeader = 1; c.cardPages = 1; } else c.cardPages = 1; return true; }
+    if (!strncmp(line, "carddelta=", 10)) { c.cardDelta = atoi(line + 10) == 0 ? 0 : 1; return true; }
     if (!strncmp(line, "eqstyle=", 8)) { c.eqStyle = atoi(line + 8) == 0 ? 0 : 1; return true; }
     if (!strncmp(line, "menufont=", 9)) { const int v = atoi(line + 9); c.muFont = v >= 0 && v < ui_font_count() ? v : 0; return true; }
     if (!strncmp(line, "menulang=", 9)) { const int v = atoi(line + 9); c.muLang = v >= 0 && v <= 2 ? v : 0; return true; }
@@ -543,7 +552,7 @@ static bool parse_chat_line(const char* line, UiConfig& c) {
     float scl = c.chScale[b], x = c.chX[b], y = c.chY[b];
     const int n = sscanf(line + 6, "%d,%f,%f,%f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%f,%d", &sh, &scl, &x, &y, &w, &ln, &st, &tb, &be, &id, &ft, &hh, &fl, &ml, &fi, &gr, &fz, &dn, &hs, &ts);
     if (n >= 1) c.chShow[b] = sh ? 1 : 0; if (n >= 2) c.chScale[b] = scl; if (n >= 3) c.chX[b] = x; if (n >= 4) c.chY[b] = y;
-    if (n >= 5) c.chW[b] = w; if (n >= 6) c.chLines[b] = ln; if (n >= 7) c.chStamp[b] = st ? 1 : 0; if (n >= 8) c.chTab[b] = tb;
+    if (n >= 5) c.chW[b] = w; if (n >= 6) c.chLines[b] = ln; if (n >= 7) c.chStamp[b] = st >= 0 && st <= 2 ? st : 1; if (n >= 8) c.chTab[b] = tb;
     if (n >= 9) c.chBehave[b] = be; if (n >= 10) c.chIdle[b] = id; if (n >= 11) c.chFadeTo[b] = ft; if (n >= 12) c.chH[b] = hh; if (n >= 13) c.chFoldLines[b] = fl; if (n >= 14) c.chMaxLines[b] = ml;
     if (n >= 15) c.chFadeIdle[b] = fi; else if (n >= 10) c.chFadeIdle[b] = id;   // before : one delay for both
     if (n >= 16) c.chGrow[b] = gr;                                                  // absent : -1, chY is still the top
@@ -1529,7 +1538,7 @@ static bool persist_eq(const UiConfig& a, const UiConfig& b) {
             || a.chLines[k] != b.chLines[k] || a.chStamp[k] != b.chStamp[k] || a.chTab[k] != b.chTab[k] || !box_eq(a.chBox[k], b.chBox[k])
             || a.chBehave[k] != b.chBehave[k] || a.chIdle[k] != b.chIdle[k] || a.chFadeTo[k] != b.chFadeTo[k] || a.chH[k] != b.chH[k] || a.chFoldLines[k] != b.chFoldLines[k] || a.chMaxLines[k] != b.chMaxLines[k] || a.chFadeIdle[k] != b.chFadeIdle[k] || a.chGrow[k] != b.chGrow[k] || a.chFit[k] != b.chFit[k] || a.chDensity[k] != b.chDensity[k] || a.chHeadScale[k] != b.chHeadScale[k] || a.chTabStyle[k] != b.chTabStyle[k]) return false;
     }
-    if (!text_styles_eq(a.chText, b.chText, 2) || a.chDock != b.chDock || a.chAtColor != b.chAtColor || a.chColGame != b.chColGame || memcmp(a.chChanCol, b.chChanCol, sizeof(a.chChanCol)) != 0 || !box_eq(a.muBox, b.muBox) || a.muLabel != b.muLabel || a.muLang != b.muLang || a.muFont != b.muFont || a.eqStyle != b.eqStyle || a.plShow != b.plShow || a.plFont != b.plFont || a.plSize != b.plSize || a.plIcon != b.plIcon || a.plStar != b.plStar || a.plGap != b.plGap || a.plStyle != b.plStyle || a.plStarY != b.plStarY || a.plStarX != b.plStarX || a.muGrow != b.muGrow || a.muMainPos != b.muMainPos || a.muScale != b.muScale) return false;   // Game UI
+    if (!text_styles_eq(a.chText, b.chText, 2) || a.chDock != b.chDock || a.chAtColor != b.chAtColor || a.chColGame != b.chColGame || memcmp(a.chChanCol, b.chChanCol, sizeof(a.chChanCol)) != 0 || !box_eq(a.muBox, b.muBox) || a.muLabel != b.muLabel || a.muLang != b.muLang || a.muFont != b.muFont || a.eqStyle != b.eqStyle || a.cardOrder != b.cardOrder || a.cardPages != b.cardPages || a.cardCols != b.cardCols || a.cardHeader != b.cardHeader || a.cardIcon != b.cardIcon || a.cardDelta != b.cardDelta || a.plShow != b.plShow || a.plFont != b.plFont || a.plSize != b.plSize || a.plIcon != b.plIcon || a.plStar != b.plStar || a.plGap != b.plGap || a.plStyle != b.plStyle || a.plStarY != b.plStarY || a.plStarX != b.plStarX || a.muGrow != b.muGrow || a.muMainPos != b.muMainPos || a.muScale != b.muScale) return false;   // Game UI
     if (!text_styles_eq(a.tpText, b.tpText, TP_TE_COUNT)) return false;
     if (a.hlShow != b.hlShow || a.hlScale != b.hlScale || a.hlX != b.hlX || a.hlY != b.hlY || a.hlCount != b.hlCount || a.hlDist != b.hlDist || a.hlTgt != b.hlTgt) return false;
     if (!text_styles_eq(a.hlText, b.hlText, HL_TE_COUNT)) return false;
