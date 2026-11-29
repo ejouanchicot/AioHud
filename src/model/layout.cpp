@@ -6,7 +6,7 @@ namespace aio {
 
 // ---- Win32 file I/O (matches gfx/texture.cpp ; no <fstream>, no exceptions) ----
 static bool read_file(const char* path, std::string& out) {
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
     if (h == INVALID_HANDLE_VALUE) return false;
     DWORD sz = GetFileSize(h, 0);
     bool ok = false;

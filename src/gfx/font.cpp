@@ -467,7 +467,7 @@ static void bf_label(const wchar_t* fn, char* out, int cap) {
     out[o] = 0;
 }
 static bool bf_read(const wchar_t* path, char* fam, int cap, int* weight) {
-    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0);
     if (h == INVALID_HANDLE_VALUE) return false;
     static unsigned char b[1 << 20]; DWORD got = 0; const BOOL ok = ReadFile(h, b, sizeof(b), &got, 0); CloseHandle(h);
     if (!ok || got < 12) return false;
